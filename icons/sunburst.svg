@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 40" role="img" aria-label="">
+  <!-- Game-over celebration ornament: a gilt sun between two whiplash flourishes (original artwork, Silverlight DevTech). -->
+  <g fill="none" stroke="#c9a24a" stroke-width="1.6" stroke-linecap="round">
+    <path d="M44 20c-8 0-12-6-20-6s-12 6-18 6M76 20c8 0 12-6 20-6s12 6 18 6M44 24c-6 3-12 3-16 0M76 24c6 3 12 3 16 0"/>
+    <path d="M60 6v4M60 30v4M46 20h4M70 20h4M50.1 10.1l2.8 2.8M67.1 27.1l2.8 2.8M69.9 10.1l-2.8 2.8M52.9 27.1l-2.8 2.8"/>
+  </g>
+  <circle cx="60" cy="20" r="7" fill="#c9a24a"/>
+</svg>

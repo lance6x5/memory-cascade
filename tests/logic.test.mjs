@@ -4,8 +4,10 @@ import assert from 'node:assert/strict';
 import {
   makeRng, shuffle, THEMES, THEME_IDS, MEMORY_SETTINGS, buildDeck, isMatch, matchPoints, timeBonus,
   memoryFinalScore, tickTimer, createMemory, flipCard, hideMismatch, moveCursor,
+  CLOCKS, normalizeClock, tickElapsed, roundTenths, readRecord, updateRecords, formatClock, formatRecordTime,
   TILE_COUNT, TILE_NOTES, replayTiming, extendSequence, checkStep, createSimon, pressTile, nextRound, simonScore, KEY_TILE
 } from '../logic.js';
+import { EMBLEMS, emblemSvg, cardFaceSvg, cardBackSvg } from '../emblems.js';
 
 // ---------------------------------------------------------------- shuffling
 
@@ -28,18 +30,29 @@ test('shuffle is roughly uniform (each item visits every position)', () => {
 
 // ---------------------------------------------------------------- pairing
 
-test('themes use plain single-code-point emoji and have enough for the Pro board', () => {
-  assert.deepEqual(THEME_IDS, ['animals', 'space', 'food']);
+test('every deck face has drawn emblem art, and there are enough for the Pro board', () => {
+  assert.deepEqual(THEME_IDS, ['animals', 'space', 'food'], 'saved theme ids stay the same');
   const proPairs = (MEMORY_SETTINGS.pro.cols * MEMORY_SETTINGS.pro.rows) / 2;
+  const names = new Set();
   for (const id of THEME_IDS) {
-    const { emoji } = THEMES[id];
-    assert.ok(emoji.length >= proPairs, `${id} has ${emoji.length}`);
-    assert.equal(new Set(emoji).size, emoji.length, `${id} has duplicates`);
-    for (const e of emoji) {
-      assert.equal([...e].length, 1, `${id}: ${e} should be one code point`);
-      assert.match(e, /\p{Extended_Pictographic}/u);
+    const { faces, icon, name } = THEMES[id];
+    assert.ok(name, `${id} has a name`);
+    assert.ok(EMBLEMS[icon], `${id} icon ${icon} is drawn`);
+    assert.ok(faces.length >= proPairs, `${id} has ${faces.length}`);
+    assert.equal(new Set(faces).size, faces.length, `${id} has duplicates`);
+    for (const f of faces) {
+      const e = EMBLEMS[f];
+      assert.ok(e, `${id}: ${f} has art`);
+      assert.ok(['teal', 'garnet', 'ochre', 'sage'].includes(e.tone), `${f} tone`);
+      assert.ok(!names.has(e.name), `${f}: emblem names are unique across decks`);
+      names.add(e.name);
+      assert.doesNotMatch(e.art, /\p{Extended_Pictographic}/u, `${f} is line art, not emoji`);
+      assert.match(emblemSvg(f), /^<svg [^>]*viewBox="0 0 48 48"[^>]*aria-hidden="true"/);
+      assert.match(cardFaceSvg(f), new RegExp(e.name.toUpperCase()));
     }
   }
+  assert.equal(emblemSvg('nope'), '');
+  assert.match(cardBackSvg(), /cb-medallion/);
 });
 
 test('boards are Kid 4x3 and Pro 6x4, with a more generous Kid timer', () => {
@@ -57,7 +70,7 @@ test('buildDeck makes exactly two of each face with unique ids', () => {
       assert.deepEqual(deck.map((c) => c.id), deck.map((_, i) => i));
       const byPair = new Map();
       for (const c of deck) {
-        assert.ok(THEMES[id].emoji.includes(c.face));
+        assert.ok(THEMES[id].faces.includes(c.face));
         byPair.set(c.pairId, [...(byPair.get(c.pairId) || []), c]);
       }
       assert.equal(byPair.size, pairs);
@@ -252,4 +265,52 @@ test('replay timing: Kid is slower than Pro and both speed up with length, withi
   assert.ok(replayTiming('pro', 200).on >= 0.22);
   assert.ok(replayTiming('kid', 200).on >= 0.45);
   assert.ok(replayTiming('kid', 3).off > 0);
+});
+
+// ---------------------------------------------------------------- clock styles + records
+
+test('clock style defaults to timed; only "untimed" switches it', () => {
+  assert.deepEqual(CLOCKS, ['timed', 'untimed']);
+  assert.equal(normalizeClock('untimed'), 'untimed');
+  for (const v of [null, undefined, '', 'timed', 'zen', 1]) assert.equal(normalizeClock(v), 'timed');
+});
+
+test('elapsed time counts up and never goes negative', () => {
+  let t = 0;
+  for (let i = 0; i < 120; i++) t = tickElapsed(t, 1 / 60);
+  assert.ok(Math.abs(t - 2) < 1e-9);
+  assert.equal(tickElapsed(-3, -1), 0);
+  assert.equal(roundTenths(41.26), 41.3);
+  assert.equal(roundTenths(-2), 0);
+});
+
+test('readRecord accepts only positive finite numbers', () => {
+  assert.equal(readRecord('12'), 12);
+  assert.equal(readRecord('41.3'), 41.3);
+  for (const v of [null, undefined, '', 'abc', '0', '-4', 'Infinity']) assert.equal(readRecord(v), null);
+});
+
+test('records: first clear sets both, only better runs replace them, losses never count', () => {
+  let r = updateRecords({ moves: null, time: null }, { won: true, moves: 9, seconds: 41.26 });
+  assert.deepEqual(r, { moves: 9, time: 41.3, newMoves: true, newTime: true });
+  r = updateRecords({ moves: 9, time: 41.3 }, { won: true, moves: 11, seconds: 30 });
+  assert.deepEqual(r, { moves: 9, time: 30, newMoves: false, newTime: true }, 'faster but more moves');
+  r = updateRecords({ moves: 9, time: 30 }, { won: true, moves: 7, seconds: 55 });
+  assert.deepEqual(r, { moves: 7, time: 30, newMoves: true, newTime: false }, 'fewer moves but slower');
+  r = updateRecords({ moves: 9, time: 30 }, { won: true, moves: 9, seconds: 30 });
+  assert.equal(r.newMoves || r.newTime, false, 'a tie is not a new record');
+  r = updateRecords({ moves: 9, time: 30 }, { won: false, moves: 3, seconds: 5 });
+  assert.deepEqual(r, { moves: 9, time: 30, newMoves: false, newTime: false }, 'unfinished boards never count');
+  assert.deepEqual(updateRecords(null, { won: true, moves: 0, seconds: 3 }), { moves: null, time: null, newMoves: false, newTime: false });
+});
+
+test('clock and record time formatting', () => {
+  assert.equal(formatClock(120), '2:00');
+  assert.equal(formatClock(59.2), '1:00');
+  assert.equal(formatClock(9.01), '0:10');
+  assert.equal(formatClock(0), '0:00');
+  assert.equal(formatClock(-5), '0:00');
+  assert.equal(formatRecordTime(41.26), '0:41.3');
+  assert.equal(formatRecordTime(65), '1:05.0');
+  assert.equal(formatRecordTime(9.95), '0:10.0');
 });

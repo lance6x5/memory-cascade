@@ -7,7 +7,7 @@
 // Cross-origin requests (e.g. the anonymous visit counter) are never cached or intercepted.
 
 const GAME_ID = 'memory-cascade';
-const CACHE_VERSION = '1.0.0';
+const CACHE_VERSION = '1.1.0';
 const CACHE_PREFIX = `familyArcade-${GAME_ID}-`;
 const CACHE = `${CACHE_PREFIX}v${CACHE_VERSION}`;
 
@@ -18,6 +18,7 @@ const ASSETS = [
   './style.css',
   './game.js',
   './logic.js', // list EVERY game-specific module and asset (tests/kit.test.mjs checks)
+  './emblems.js',
   './arcade.config.js',
   './version.js',
   './manifest.json',
@@ -38,9 +39,13 @@ const ASSETS = [
   './icons/favicon.svg',
   './icons/maskable.svg',
   './icons/silverlight-mark.svg',
+  './icons/sunburst.svg',
   './icons/icon-192.png',
   './icons/icon-512.png',
-  './icons/maskable-512.png'
+  './icons/maskable-512.png',
+  './fonts/italiana-latin-400-normal.woff2',
+  './fonts/proza-libre-latin-400-normal.woff2',
+  './fonts/proza-libre-latin-600-normal.woff2'
 ];
 
 self.addEventListener('install', (event) => {
