@@ -253,6 +253,9 @@ test('only shared/scores.js touches localStorage directly', () => {
   const files = [...readdirSync(ROOT).filter((f) => f.endsWith('.js') && f !== 'sw.js'), ...readdirSync(join(ROOT, 'shared')).map((f) => `shared/${f}`)];
   for (const f of files) {
     if (f === 'shared/scores.js') continue;
+    // Mindspark: design.js is the Classic/New switch. It has to run before the page renders (a plain
+    // blocking script, so it cannot import the kit) and keeps one device setting, mindspark.design.
+    if (f === 'design.js') continue;
     assert.doesNotMatch(read(f), /localStorage/, `${f} should use the kit store`);
   }
 });

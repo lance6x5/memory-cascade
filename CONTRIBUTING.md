@@ -26,6 +26,7 @@ python -m http.server 8000
 
 node --test                                   # logic + kit unit tests
 node tests/smoke.mjs http://localhost:8000/memory-cascade/   # headless Chrome/Edge smoke test
+node tests/smoke.mjs "http://localhost:8000/memory-cascade/new/?design=new"   # the same for the New design
 ```
 
 Rules of the road:

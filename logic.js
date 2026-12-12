@@ -1,5 +1,5 @@
 // Mindspark: pure game rules (no DOM, no audio). Unit-tested in tests/logic.test.mjs.
-// Memory Match: decks, shuffling, pairing, flipping, timer scoring, clock styles and records.
+// Memory Match: decks, shuffling, pairing, flipping, timer scoring.
 // Pattern Cascade (Simon-style): sequences, replay timing, input checking, mistakes.
 
 // ------------------------------------------------------------------ shared
@@ -29,14 +29,14 @@ export function shuffle(items, rng = Math.random) {
 // ------------------------------------------------------------------ Memory Match
 
 /**
- * Memory decks. Each face is an emblem id drawn in ./emblems.js (line art, no emoji). The theme ids
- * (animals, space, food) are the ones saved by earlier versions, so a saved choice still loads;
- * only the names shown to players changed. Each deck has at least 12 faces (the Pro board needs 12 pairs).
+ * Themes use only single-code-point standard Unicode emoji (no images, no ZWJ sequences, no
+ * variation selectors), so they render as colour emoji everywhere. Each theme has at least 12
+ * (the Pro board needs 12 pairs).
  */
 export const THEMES = {
-  animals: { name: 'Animals', icon: 'owl', faces: ['owl', 'fox', 'cat', 'hare', 'fish', 'swallow', 'butterfly', 'snail', 'bee', 'swan', 'stag', 'turtle'] },
-  space: { name: 'Celestial', icon: 'moon', faces: ['sun', 'moon', 'star', 'comet', 'planet', 'eclipse', 'constellation', 'cloud', 'lightning', 'rainbow', 'galaxy', 'compass'] },
-  food: { name: 'Orchard', icon: 'pear', faces: ['apple', 'cherries', 'strawberry', 'lemon', 'acorn', 'wheat', 'grapes', 'plum', 'bluebell', 'pear', 'olive', 'peapod'] }
+  animals: { name: 'Animals', icon: '🐶', emoji: ['🐶', '🐱', '🐭', '🐰', '🦊', '🐻', '🐼', '🐨', '🐯', '🦁', '🐮', '🐷', '🐸', '🐵', '🐧', '🐢'] },
+  space: { name: 'Space', icon: '🚀', emoji: ['🚀', '🌙', '⭐', '🪐', '🌞', '🌍', '🛸', '👽', '🌠', '🔭', '🌌', '🌕', '🌟', '💫', '🌑', '🌈'] },
+  food: { name: 'Food', icon: '🍕', emoji: ['🍎', '🍌', '🍇', '🍓', '🍉', '🍒', '🍍', '🥕', '🌽', '🍕', '🍔', '🍩', '🍪', '🧁', '🍦', '🥨'] }
 };
 export const THEME_IDS = Object.keys(THEMES);
 
@@ -51,13 +51,13 @@ export function memorySettings(mode) {
 }
 
 /**
- * Build a shuffled deck of `pairs` pairs from a theme's faces.
+ * Build a shuffled deck of `pairs` pairs from a theme's emoji.
  * Each card: { id, face, pairId }. Every face appears exactly twice.
  */
 export function buildDeck(themeId, pairs, rng = Math.random) {
   const theme = THEMES[themeId] || THEMES.animals;
-  if (pairs > theme.faces.length) throw new Error(`theme ${themeId} has only ${theme.faces.length} faces`);
-  const faces = shuffle(theme.faces, rng).slice(0, pairs);
+  if (pairs > theme.emoji.length) throw new Error(`theme ${themeId} has only ${theme.emoji.length} emoji`);
+  const faces = shuffle(theme.emoji, rng).slice(0, pairs);
   const cards = [];
   faces.forEach((face, pairId) => {
     cards.push({ face, pairId });
@@ -143,66 +143,6 @@ export function flipCard(g, i) {
   g.streak = 0;
   g.pending = [a, i];
   return { type: 'mismatch', a, b: i };
-}
-
-// ------------------------------------------------------------------ Memory: clock + records
-
-/** Clock styles: 'timed' counts down (time bonus, best score); 'untimed' counts up, no pressure. */
-export const CLOCKS = ['timed', 'untimed'];
-
-export function normalizeClock(v) {
-  return v === 'untimed' ? 'untimed' : 'timed';
-}
-
-/** Count the elapsed play time up (untimed games, and every game's clear time). */
-export function tickElapsed(elapsed, dt) {
-  return Math.max(0, elapsed) + Math.max(0, dt);
-}
-
-/** Round a clear time to tenths of a second for records. */
-export function roundTenths(seconds) {
-  return Math.round(Math.max(0, seconds) * 10) / 10;
-}
-
-/** Parse a saved record (null when missing or not a positive finite number). */
-export function readRecord(raw) {
-  if (raw === null || raw === undefined || raw === '') return null;
-  const n = Number(raw);
-  return Number.isFinite(n) && n > 0 ? n : null;
-}
-
-/**
- * Personal records for a cleared board: fewest moves and fastest clear time (seconds, tenths).
- * `prev` = { moves, time } (null = no record yet). Only cleared boards count.
- * Returns { moves, time, newMoves, newTime }; new* is true when this run set or beat a record.
- */
-export function updateRecords(prev, { won, moves, seconds }) {
-  const out = { moves: prev?.moves ?? null, time: prev?.time ?? null, newMoves: false, newTime: false };
-  if (!won || !(moves > 0)) return out;
-  const t = roundTenths(seconds);
-  if (out.moves === null || moves < out.moves) {
-    out.moves = moves;
-    out.newMoves = true;
-  }
-  if (t > 0 && (out.time === null || t < out.time)) {
-    out.time = t;
-    out.newTime = true;
-  }
-  return out;
-}
-
-/** Format seconds as m:ss (whole seconds, rounded up) for the running clock. */
-export function formatClock(seconds) {
-  const s = Math.max(0, Math.ceil(seconds - 1e-9));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-}
-
-/** Format a record time as m:ss.t (tenths). */
-export function formatRecordTime(seconds) {
-  const t = roundTenths(seconds);
-  const m = Math.floor(t / 60);
-  const s = t - m * 60;
-  return `${m}:${s < 10 ? '0' : ''}${s.toFixed(1)}`;
 }
 
 /** Move a keyboard cursor on a cols x rows grid (clamped at the edges). */

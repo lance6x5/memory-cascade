@@ -273,7 +273,8 @@ await step('reload keeps the high score and skips How to Play', async () => {
   const mode = await ev(`localStorage.getItem('${prefix}difficulty') || 'kid'`);
   assert((await ev(`localStorage.getItem('${prefix}best:${mode}')`)) === best, 'best persisted');
   assert(!(await ev(`document.getElementById('help-dialog').open`)), 'help not shown again');
-  assert((await ev(`Object.keys(localStorage).filter(k => !k.startsWith('familyArcade:')).length`)) === 0, 'all keys prefixed familyArcade:');
+  // (<app>.design is a game's own Classic/New design setting, e.g. mindspark.design.)
+  assert((await ev(`Object.keys(localStorage).filter(k => !k.startsWith('familyArcade:') && !/^[a-z0-9-]+\\.design$/.test(k)).length`)) === 0, 'all keys prefixed familyArcade:');
 });
 
 for (const [w, h, mobile] of [[375, 812, true], [1100, 800, false]]) {
@@ -321,6 +322,45 @@ await step('installable PWA + Install app button', async () => {
   }
   return `no installability errors; button ${btn}`;
 });
+
+// Games with two designs (a "Design: Classic | New" switch, see design.js) must keep the saved data
+// when switching: change it in the other design, switch back, and find it there. Skipped otherwise.
+if (await ev(`!!document.querySelector('[data-design-choice]')`).catch(() => false)) {
+  await step('design switch keeps the saved data both ways', async () => {
+    await viewport(1100, 800, false);
+    const designOf = () => ev(`document.documentElement.dataset.design`);
+    const here = await designOf();
+    const other = here === 'new' ? 'classic' : 'new';
+    const snapshot = () => ev(`JSON.stringify(Object.fromEntries(Object.keys(localStorage).filter(k => k.startsWith('${prefix}')).sort().map(k => [k, localStorage.getItem(k)])))`);
+    const before = JSON.parse(await snapshot());
+    const historyBefore = await ev('history.length');
+    const switchTo = async (d) => {
+      await ev(`document.querySelector('[data-design-choice="${d}"]').click()`);
+      await waitFor(`document.readyState === 'complete' && document.documentElement.dataset.design === '${d}' && !!window.__arcade`);
+      await sleep(600);
+      assert((await ev(`localStorage.getItem('${cfg.brand.toLowerCase()}.design')`)) === d, `${d} not saved`);
+      assert((await ev(`document.querySelector('[data-design-choice="${d}"]').getAttribute('aria-pressed')`)) === 'true', `${d} not pressed`);
+    };
+    await switchTo(other);
+    await shot(`design-${other}-1100`);
+    const there = JSON.parse(await snapshot());
+    for (const [k, v] of Object.entries(before)) assert(there[k] === v, `${k} changed on switching: ${v} -> ${there[k]}`);
+    // Edit in the other design: Pro mode and a Pro best score.
+    await ev(`document.getElementById('mode-pro').click()`);
+    assert(await ev(`window.__arcade.hooks.forceGameOver()`), 'forceGameOver in the other design');
+    await waitFor(`document.getElementById('gameover-dialog').open`, 5000);
+    await ev(`document.querySelector('#gameover-dialog .btn-primary').click()`);
+    const edited = JSON.parse(await snapshot());
+    assert(edited[`${prefix}difficulty`] === 'pro' && edited[`${prefix}best:pro`] !== undefined, 'edits saved in the other design');
+    await switchTo(here);
+    const back = JSON.parse(await snapshot());
+    for (const [k, v] of Object.entries(edited)) assert(back[k] === v, `${k} changed on switching back: ${v} -> ${back[k]}`);
+    assert((await ev(`document.getElementById('mode-pro').getAttribute('aria-pressed')`)) === 'true', 'Pro mode shown after switching back');
+    assert((await ev('history.length')) === historyBefore, 'switching adds no history entries');
+    await ev(`document.getElementById('mode-kid').click()`);
+    return `${here} -> ${other} -> ${here}; ${Object.keys(back).length} saved keys kept`;
+  });
+}
 
 const origin = new URL(URL_).origin;
 const exceptions = events.filter((e) => e.method === 'Runtime.exceptionThrown').map((e) => e.params.exceptionDetails.exception?.description?.slice(0, 300) || e.params.exceptionDetails.text);

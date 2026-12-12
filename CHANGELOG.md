@@ -6,6 +6,21 @@ All notable changes to Mindspark are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-11
+
+### Added
+
+- **Design: Classic | New.** The original design is back as the default; the new design is one tap away under Design: New. The switch sits in the header next to More games in both designs, takes effect at once and is remembered on this device. Your best scores, records and settings (including your theme or deck) are shared by both designs, so you can switch back and forth without losing anything.
+
+### Changed
+
+- Mindspark opens in the **Classic** design again: emoji cards on the night-blue board, the Animals, Space and Food themes, and the original logo and app icon. The Art Nouveau tarot table from 1.1.0, with its untimed clock and personal records, is now the **New** design.
+- Both designs work offline and update together.
+
+### Fixed
+
+- Classic keeps the 1.1.0 fixes: no stray "null" line on the results card, and the Pattern Cascade results say "Pattern ended".
+
 ## [1.1.0] - 2026-12-11
 
 ### Added
@@ -50,6 +65,7 @@ All notable changes to Mindspark are documented here. The format is based on
 - Studio credit in the footer (Silverlight DevTech mark, copyright, license link and "More apps" link to https://lance6x5.github.io/), a "More games" link in the header, `LICENSE.md` (PolyForm Noncommercial 1.0.0), README License and Trademarks sections.
 - Built on the Family Arcade kit (`shared/`, unchanged). Plain-Node tests (`node --test`) for shuffling/pairing, timer scoring and sequence checking plus the kit, and a dependency-free headless-browser smoke test (`tests/smoke.mjs`).
 
-[Unreleased]: https://github.com/lance6x5/memory-cascade/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/lance6x5/memory-cascade/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/lance6x5/memory-cascade/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/lance6x5/memory-cascade/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/lance6x5/memory-cascade/releases/tag/v1.0.0

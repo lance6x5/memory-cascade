@@ -1,14 +1,14 @@
 {
   "name": "Mindspark: Flip, match, remember. Light up your brain.",
   "short_name": "Mindspark",
-  "description": "Turn over Art Nouveau tarot cards to find the pairs, or repeat a growing musical pattern. A Silverlight DevTech game.",
+  "description": "Match emoji pairs against the clock or repeat a growing musical light pattern. A Silverlight DevTech game.",
   "id": "./",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#123a2e",
-  "theme_color": "#123a2e",
+  "background_color": "#0d1b2a",
+  "theme_color": "#0d1b2a",
   "categories": ["games", "kids", "entertainment"],
   "icons": [
     { "src": "./icons/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },

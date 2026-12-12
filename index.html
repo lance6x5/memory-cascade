@@ -1,25 +1,23 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-design="classic">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://abacus.jasoncameron.dev; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
+  <script src="./design.js"></script>
   <title>Mindspark: Flip, match, remember. Light up your brain. | A Silverlight DevTech game</title>
-  <meta name="description" content="Mindspark is a free tarot-card memory and pattern game for kids and grown-ups: turn over Art Nouveau cards to find the pairs, timed or at your own pace, or repeat a growing musical pattern. Works offline, no ads, no accounts.">
+  <meta name="description" content="Mindspark is a free emoji memory and pattern game for kids and grown-ups: flip cards to match emoji pairs against the clock, or repeat a growing musical light sequence. Works offline, no ads, no accounts.">
   <meta name="author" content="Silverlight DevTech">
   <meta name="copyright" content="© 2026 Silverlight DevTech">
-  <meta name="theme-color" content="#123a2e" media="(prefers-color-scheme: dark)">
-  <meta name="theme-color" content="#efe5cf" media="(prefers-color-scheme: light)">
-  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#0d1b2a">
+  <meta name="color-scheme" content="dark">
   <meta property="og:title" content="Mindspark: Flip, match, remember. Light up your brain.">
-  <meta property="og:description" content="Turn over Art Nouveau tarot cards to find the pairs, or repeat a growing musical pattern.">
+  <meta property="og:description" content="Match emoji pairs against the clock or repeat a growing musical light pattern.">
   <meta property="og:type" content="website">
   <link rel="icon" href="./icons/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./icons/icon-192.png">
   <link rel="manifest" href="./manifest.json">
-  <link rel="preload" href="./fonts/proza-libre-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="./fonts/italiana-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./style.base.css">
   <link rel="stylesheet" href="./shared/install.css">
   <link rel="stylesheet" href="./style.css">
@@ -27,20 +25,18 @@
 <body>
   <div class="arcade">
     <header class="arcade-header">
-      <a class="btn btn-back" id="more-games" href="https://lance6x5.github.io/" aria-label="More games (Silverlight DevTech homepage)">
-        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14.5 5.5 8 12l6.5 6.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <span class="btn-back-label">More games</span>
-      </a>
-      <h1 class="brand">
-        <svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true" focusable="false">
-          <rect class="bm-field" x="13" y="3" width="38" height="58" rx="5.5" stroke-width="2"/>
-          <rect class="bm-line" x="17" y="7" width="30" height="50" rx="3" fill="none" stroke-width="1"/>
-          <path class="bm-line" fill="none" stroke-width="1.4" stroke-linecap="round" d="M32 11c-2.4 2.2-2.4 5.8 0 8 2.4-2.2 2.4-5.8 0-8zM32 53c-2.4-2.2-2.4-5.8 0-8 2.4 2.2 2.4 5.8 0 8zM32 21.5v-1.5M32 44v-1.5M20.5 32H19M45 32h-1.5M23.9 23.9l-1-1M41.1 41.1l-1-1M40.1 23.9l1-1M23.9 40.1l-1 1"/>
-          <circle class="bm-medallion" cx="32" cy="32" r="9" stroke-width="1.6"/>
-          <path class="bm-moon" d="M34 26.5a6 6 0 1 0 0 11 4.8 4.8 0 1 1 0-11z"/>
-        </svg>
-        <span class="brand-name">Mindspark</span>
-      </h1>
+      <div class="header-start">
+        <a class="btn btn-back" id="more-games" href="https://lance6x5.github.io/" aria-label="More games (Silverlight DevTech homepage)">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14.5 5.5 8 12l6.5 6.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span class="btn-back-label">More games</span>
+        </a>
+        <div class="mode-toggle design-toggle" role="group" aria-label="Design">
+          <span class="design-label" aria-hidden="true">Design:</span>
+          <button type="button" data-design-choice="classic" aria-pressed="true" title="Design: Classic, the original look">Classic</button>
+          <button type="button" data-design-choice="new" aria-pressed="false" title="Design: New, the Art Nouveau tarot table">New</button>
+        </div>
+      </div>
+      <h1 class="brand"><img src="./icons/logo-dark.svg" alt="Mindspark" width="162" height="40"></h1>
       <div class="controls">
         <div class="mode-toggle" role="group" aria-label="Difficulty">
           <button type="button" id="mode-kid" aria-pressed="true">Kid</button>
@@ -48,13 +44,12 @@
         </div>
         <button type="button" class="btn btn-icon" id="btn-help" aria-label="How to play" title="How to play">?</button>
         <button type="button" class="btn btn-icon" id="btn-mute" aria-label="Mute" aria-pressed="false" title="Mute (all arcade games)">♪</button>
-        <button type="button" class="btn btn-icon" id="btn-pause" aria-label="Pause" title="Pause (P)" disabled>II</button>
+        <button type="button" class="btn btn-icon" id="btn-pause" aria-label="Pause" title="Pause (P)">II</button>
       </div>
     </header>
 
     <main class="stage" id="stage">
-      <div id="game" class="table" tabindex="-1" role="region" aria-label="Mindspark card table"></div>
-      <p id="announce" class="sr-only" aria-live="polite" aria-atomic="true"></p>
+      <canvas id="game" tabindex="0" role="img" aria-label="Mindspark game board. Memory: flip two cards at a time to find matching emoji pairs before time runs out. Pattern: watch four glowing tiles light up and repeat the sequence with keys 1 to 4, arrow keys or taps."></canvas>
       <noscript><p class="noscript">Mindspark needs JavaScript to run.</p></noscript>
     </main>
 
@@ -70,7 +65,7 @@
         <a href="https://lance6x5.github.io/">More apps</a>
       </p>
       <div class="footer-meta">
-        <span data-version>Mindspark v1.1.0</span>
+        <span data-version>Mindspark v1.2.0</span>
         <span class="sep" aria-hidden="true">·</span>
         <span data-feedback></span>
         <span class="sep" aria-hidden="true" hidden>·</span>

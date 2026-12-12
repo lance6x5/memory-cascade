@@ -1,184 +1,195 @@
-// Mindspark: Memory Match & Pattern Cascade. Screens, input and kit wiring.
-// Pure rules live in ./logic.js and the card art in ./emblems.js (both unit-tested). Two games:
-//   Memory Match    turn over tarot cards to find the pairs (Kid 4x3, Pro 6x4), timed or untimed
-//   Pattern Cascade repeat a growing sequence of four musical arcana (Simon-style)
-// The table is plain HTML: every card and arcanum is a real <button>, so mouse, touch, keyboard
-// and screen readers all work the same way. The flip is a CSS 3D turn (instant under reduced motion).
+// Mindspark: Emoji Memory & Pattern Cascade. Rendering, input and kit wiring.
+// Pure rules live in ./logic.js (unit-tested). Two games:
+//   Memory Match    flip cards to find emoji pairs before the timer runs out (Kid 4x3, Pro 6x4)
+//   Pattern Cascade Simon-style: repeat a growing sequence of 4 musical tiles
 import config from './arcade.config.js';
 import { bootArcade } from './shared/arcade.js';
-import { advance, STEP } from './shared/engine.js';
+import { clamp, prefersReducedMotion } from './shared/fx.js';
 import {
   THEMES, THEME_IDS, memorySettings, buildDeck, createMemory, flipCard, hideMismatch, moveCursor,
   memoryFinalScore, timeBonus, tickTimer, TILE_COUNT, TILE_NOTES, replayTiming, createSimon, pressTile,
-  nextRound, simonScore, simonSettings, KEY_TILE, normalizeClock, tickElapsed, readRecord, updateRecords,
-  formatClock, formatRecordTime
+  nextRound, simonScore, simonSettings, KEY_TILE
 } from './logic.js';
-import { EMBLEMS, emblemSvg, cardBackSvg, cardFaceSvg } from './emblems.js';
 
 const kit = bootArcade(config);
-const { ui, audio, scores, store } = kit;
-const root = document.getElementById('game');
-const announcer = document.getElementById('announce');
-const btnPause = document.getElementById('btn-pause');
-const motionQuery = matchMedia('(prefers-reduced-motion: reduce)');
-let reduced = motionQuery.matches;
-motionQuery.addEventListener?.('change', (e) => (reduced = e.matches));
+const { ui, audio, fx, scores, store } = kit;
+const C = config.theme;
+const canvas = document.getElementById('game');
+const reduced = prefersReducedMotion();
 
+const UI_FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
+const EMOJI_FONT = '"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", "Twemoji Mozilla", sans-serif';
+const TILE_COLORS = ['#ff8a1f', '#3ee0a0', '#3fb8ff', '#c08cff'];
+const TILE_ARROWS = ['↑', '→', '↓', '←'];
 const GAMES = { memory: 'Memory Match', simon: 'Pattern Cascade' };
-/** The four Pattern arcana, clockwise from the top (tile 1 = Sun ... tile 4 = Leaf). */
-const ARCANA = ['sun', 'moon', 'star', 'leaf'];
-const ARROW_PATHS = ['M12 19V5m-6 6 6-6 6 6', 'M5 12h14m-6-6 6 6-6 6', 'M12 5v14m-6-6 6 6 6-6', 'M19 12H5m6-6-6 6 6 6'];
-const CARD_BACK = cardBackSvg();
-const MENU_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14.5 5.5 8 12l6.5 6.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
 // ---------------------------------------------------------------- state
 let state = 'ready'; // ready | playing | over
 let game = store.get('game') === 'simon' ? 'simon' : 'memory';
 let themeId = THEME_IDS.includes(store.get('theme')) ? store.get('theme') : 'animals';
-let clockStyle = normalizeClock(store.get('clock'));
 let mem = null; // Memory run
 let sim = null; // Pattern run
-let paused = false;
-let els = {}; // live element references for the current screen
+let kbd = false; // show the keyboard cursor after arrow keys are used
+let clock = 0; // for idle animations
+let VIEW = { width: 450, height: 600 }; // the engine's logical view (set on every render)
 
-// ---------------------------------------------------------------- small helpers
-function h(tag, attrs = {}, html = '') {
-  const e = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v === undefined || v === null || v === false) continue;
-    if (k === 'class') e.className = v;
-    else if (k === 'text') e.textContent = v;
-    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
-    else e.setAttribute(k, v === true ? '' : v);
-  }
-  if (html) e.innerHTML = html;
-  return e;
+const engine = kit.createEngine({ canvas, container: document.getElementById('stage'), height: 600, minAspect: 0.6, maxAspect: 16 / 9, update, render });
+const input = kit.createInput({
+  element: canvas,
+  keys: {
+    up: ['ArrowUp', 'KeyW'],
+    right: ['ArrowRight', 'KeyD'],
+    down: ['ArrowDown', 'KeyS'],
+    left: ['ArrowLeft', 'KeyA'],
+    select: ['Enter', 'Space', 'NumpadEnter'],
+    tile1: ['Digit1', 'Numpad1'],
+    tile2: ['Digit2', 'Numpad2'],
+    tile3: ['Digit3', 'Numpad3'],
+    tile4: ['Digit4', 'Numpad4'],
+    menu: ['KeyM']
+  },
+  toLogical: engine.toLogical,
+  isBlocked: () => ui.isBlocking() || ui.paused
+});
+
+// ---------------------------------------------------------------- helpers
+// (Function declarations, not consts: the engine renders once while it is being created.)
+function W() {
+  return VIEW.width;
+}
+function H() {
+  return VIEW.height;
+}
+/** In-game "Menu" button (back to the start screen); icon-only on narrow boards. */
+function menuBtn() {
+  return { x: 10, y: 10, w: W() < 520 ? 54 : 104, h: 50 };
+}
+function hit(r, x, y) {
+  return !!r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
 }
 
-let lastAnnounce = '';
-function announce(msg) {
-  if (!announcer || !msg) return;
-  // Re-announce identical messages by toggling a trailing space.
-  announcer.textContent = msg === lastAnnounce ? `${msg} ` : msg;
-  lastAnnounce = msg;
+function rr(ctx, x, y, w, h, r) {
+  const q = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + q, y);
+  ctx.arcTo(x + w, y, x + w, y + h, q);
+  ctx.arcTo(x + w, y + h, x, y + h, q);
+  ctx.arcTo(x, y + h, x, y, q);
+  ctx.arcTo(x, y, x + w, y, q);
+  ctx.closePath();
+}
+
+function spark(ctx, x, y, r, color) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4 - Math.PI / 2;
+    const d = i % 2 === 0 ? r : r * 0.32;
+    ctx.lineTo(x + Math.cos(a) * d, y + Math.sin(a) * d);
+  }
+  ctx.closePath();
+  ctx.fill();
+}
+
+function text(ctx, str, x, y, { size = 20, weight = 800, color = C.text, align = 'center', base = 'middle', font = UI_FONT } = {}) {
+  ctx.font = `${weight} ${size}px ${font}`;
+  ctx.fillStyle = color;
+  ctx.textAlign = align;
+  ctx.textBaseline = base;
+  ctx.fillText(str, x, y);
+}
+
+function emoji(ctx, ch, x, y, size) {
+  ctx.font = `${Math.round(size)}px ${EMOJI_FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#000';
+  ctx.fillText(ch, x, y + size * 0.04);
+}
+
+function fmtTime(t) {
+  const s = Math.max(0, Math.ceil(t));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
 function bestFor(g) {
   return g === 'simon' ? scores.getBest(ui.mode, 'simon') : scores.getBest(ui.mode);
 }
 
-function memoryRecords(mode = ui.mode) {
-  return { moves: readRecord(store.get(`record:moves:${mode}`)), time: readRecord(store.get(`record:time:${mode}`)) };
+// ---------------------------------------------------------------- layouts (shared by render + hit tests)
+function titleLayout() {
+  const w = W();
+  const wide = w >= 700;
+  const cards = {};
+  let y = 92;
+  if (wide) {
+    const cw = Math.min(320, (w - 72) / 2);
+    const x0 = w / 2 - cw - 12;
+    cards.memory = { x: x0, y, w: cw, h: 214 };
+    cards.simon = { x: x0 + cw + 24, y, w: cw, h: 214 };
+    y += 214;
+  } else {
+    const cw = w - 40;
+    cards.memory = { x: 20, y, w: cw, h: 118 };
+    cards.simon = { x: 20, y: y + 130, w: cw, h: 118 };
+    y += 248;
+  }
+  y += 28;
+  const chipW = Math.min(150, (w - 64) / 3);
+  const chips = THEME_IDS.map((id, i) => ({ id, x: w / 2 - (chipW * 3 + 24) / 2 + i * (chipW + 12), y, w: chipW, h: 56 }));
+  y += 56 + 26;
+  const play = { x: w / 2 - 120, y, w: 240, h: 66 };
+  return { wide, cards, chips, play, chipsY: y - 82 };
 }
 
-function modeLabel() {
-  return ui.mode === 'pro' ? 'Pro Mode' : 'Kid Mode';
-}
-
-function memorySummary() {
+function boardLayout() {
   const s = memorySettings(ui.mode);
-  const parts = [`${s.cols * s.rows} cards`, clockStyle === 'untimed' ? 'untimed' : `${formatClock(s.time)} on the clock`];
-  parts.push(s.peek > 0 ? 'a short peek first' : 'no peek');
-  return parts.join(' · ');
+  const portrait = W() < H() * 1.0;
+  const cols = portrait ? s.rows : s.cols;
+  const rows = portrait ? s.cols : s.rows;
+  const bx = 12;
+  const by = 94;
+  const bw = W() - 24;
+  const bh = H() - by - 12;
+  const gap = cols * rows > 12 ? 8 : 12;
+  const cw = (bw - gap * (cols - 1)) / cols;
+  const ch = (bh - gap * (rows - 1)) / rows;
+  const cardW = Math.min(cw, ch / 1.12, 150);
+  const cardH = cardW * 1.12;
+  const gw = cardW * cols + gap * (cols - 1);
+  const gh = cardH * rows + gap * (rows - 1);
+  const ox = bx + (bw - gw) / 2;
+  const oy = by + (bh - gh) / 2;
+  const rect = (i) => ({ x: ox + (i % cols) * (cardW + gap), y: oy + Math.floor(i / cols) * (cardH + gap), w: cardW, h: cardH });
+  return { cols, rows, cardW, cardH, rect };
 }
 
-function simonSummary() {
-  return ui.mode === 'pro' ? 'Quick replay that speeds up · no spare tries' : 'Slow replay · one spare try per game';
-}
-
-function setState(s) {
-  state = s;
-  if (btnPause) btnPause.disabled = s !== 'playing';
-}
-
-function stat(label, key, value) {
-  return `<div class="stat"><span class="stat-label">${label}</span><span class="stat-value" data-${key}>${value}</span></div>`;
-}
-
-function menuButton() {
-  return h('button', { type: 'button', class: 'btn hud-menu', 'aria-label': 'Back to the start screen (M)', title: 'Back to the start screen (M)', onclick: () => toMenu() }, `${MENU_ICON}<span class="hud-menu-label">Menu</span>`);
-}
-
-// ---------------------------------------------------------------- screens
-function show(screen) {
-  root.replaceChildren(screen);
-  root.dataset.screen = state === 'ready' ? 'lobby' : game;
-}
-
-function renderLobby() {
-  const best = bestFor(game);
-  const screen = h('section', { class: 'lobby', 'aria-labelledby': 'lobby-title' });
-
-  // The spread: two game cards standing on the table.
-  const spread = h('div', { class: 'spread', role: 'group', 'aria-label': 'Choose a game' });
-  const icon = THEMES[themeId].icon;
-  const memArt = `<span class="mini-fan" aria-hidden="true"><span class="mini mini-l">${CARD_BACK}</span><span class="mini mini-c">${cardFaceSvg(icon)}</span><span class="mini mini-r">${CARD_BACK}</span></span>`;
-  const simArt = `<span class="mini-cross" aria-hidden="true">${ARCANA.map((id, i) => `<span class="mini-arcanum tone-${EMBLEMS[id].tone} a${i}">${emblemSvg(id, 'emblem')}</span>`).join('')}</span>`;
-  for (const [g, art, line] of [
-    ['memory', memArt, 'Turn two cards at a time and find every pair.'],
-    ['simon', simArt, 'Watch the arcana light up, then play the tune back.']
-  ]) {
-    spread.append(
-      h('button', { type: 'button', class: 'game-card', 'data-game': g, 'aria-pressed': String(game === g), onclick: () => selectGame(g) },
-        `<span class="game-art">${art}</span><span class="game-name">${GAMES[g]}</span><span class="game-line">${line}</span>`)
-    );
-  }
-
-  // The reading panel: options, records and the one primary action.
-  const panel = h('div', { class: 'lobby-panel' });
-  panel.append(
-    h('h2', { id: 'lobby-title', class: 'lobby-title', text: GAMES[game] }),
-    h('p', { class: 'lobby-summary', text: `${modeLabel()} · ${game === 'memory' ? memorySummary() : simonSummary()}` })
-  );
-  if (game === 'memory') {
-    const deck = h('div', { class: 'option', role: 'group', 'aria-labelledby': 'deck-label' }, '<span class="option-label" id="deck-label">Deck</span>');
-    const chips = h('div', { class: 'chips' });
-    for (const id of THEME_IDS) {
-      chips.append(h('button', { type: 'button', class: 'chip', 'aria-pressed': String(id === themeId), onclick: () => selectTheme(id) }, `${emblemSvg(THEMES[id].icon, 'chip-icon')}<span>${THEMES[id].name}</span>`));
-    }
-    deck.append(chips);
-    const clock = h('div', { class: 'option', role: 'group', 'aria-labelledby': 'clock-label' }, '<span class="option-label" id="clock-label">Clock</span>');
-    const clockChips = h('div', { class: 'chips' });
-    for (const [id, name] of [['timed', 'Timed'], ['untimed', 'Untimed']]) {
-      clockChips.append(h('button', { type: 'button', class: 'chip chip-text', 'aria-pressed': String(id === clockStyle), onclick: () => selectClock(id) }, `<span>${name}</span>`));
-    }
-    clock.append(clockChips);
-    panel.append(deck, clock);
-    if (clockStyle === 'untimed') panel.append(h('p', { class: 'option-note', text: 'No countdown: play at your own pace. Untimed games set move and time records but not the best score.' }));
-  } else {
-    panel.append(h('p', { class: 'option-note', text: 'Each arcanum sings its own note. Watch and listen, then press them in the same order. Every round adds one more.' }));
-  }
-
-  // Records
-  const rec = h('dl', { class: 'records', 'aria-label': `Your records, ${modeLabel()}` });
-  const rows = [];
-  if (game === 'memory') {
-    const r = memoryRecords();
-    rows.push(['Best score', best ?? '—'], ['Fewest moves', r.moves ?? '—'], ['Fastest clear', r.time ? formatRecordTime(r.time) : '—']);
-    if (best === null && !r.moves) rec.dataset.empty = 'Clear a board to set your first records.';
-  } else {
-    rows.push(['Best', best ? `${best} ${best === 1 ? 'round' : 'rounds'}` : '—']);
-    if (!best) rec.dataset.empty = 'Repeat your first pattern to set a record.';
-  }
-  rec.innerHTML = rows.map(([k, v]) => `<div class="record"><dt>${k}</dt><dd>${v}</dd></div>`).join('');
-  panel.append(rec);
-  if (rec.dataset.empty) panel.append(h('p', { class: 'records-empty', text: rec.dataset.empty }));
-
-  panel.append(
-    h('button', { type: 'button', class: 'btn btn-primary btn-play', onclick: () => start() }, `<span>Play ${GAMES[game]}</span>`),
-    h('p', { class: 'lobby-keys', text: game === 'memory' ? 'Keyboard: Enter plays · ← → choose a game · ↑ ↓ choose a deck' : 'Keyboard: Enter plays · ← → choose a game' })
-  );
-  screen.append(spread, panel);
-  show(screen);
+function simonLayout() {
+  const top = 84;
+  const cx = W() / 2;
+  const cy = top + (H() - top) / 2;
+  const s = Math.min(W() - 24, H() - top - 16) / 3.2;
+  const d = s * 1.08;
+  const pos = [
+    [cx, cy - d],
+    [cx + d, cy],
+    [cx, cy + d],
+    [cx - d, cy]
+  ];
+  return { cx, cy, s, tiles: pos.map(([x, y]) => ({ x: x - s / 2, y: y - s / 2, w: s, h: s, cx: x, cy: y })) };
 }
 
 // ---------------------------------------------------------------- flow
+function resumeEngine() {
+  if (engine.paused) engine.resume();
+}
+
 function toMenu() {
-  setState('ready');
+  state = 'ready';
   mem = null;
   sim = null;
-  renderLobby();
-  ui.focusGame();
+  fx.clear();
+  resumeEngine();
 }
 
 function selectGame(g) {
@@ -186,44 +197,29 @@ function selectGame(g) {
   game = g;
   store.set('game', g);
   audio.sfx.click();
-  renderLobby();
-  root.querySelector(`.game-card[data-game="${g}"]`)?.focus({ preventScroll: true });
 }
 
 function selectTheme(id) {
-  if (id === themeId) return;
   themeId = id;
   store.set('theme', id);
   audio.sfx.click();
-  const focusedIdx = [...root.querySelectorAll('.chip')].indexOf(document.activeElement);
-  renderLobby();
-  if (focusedIdx >= 0) root.querySelectorAll('.chip')[focusedIdx]?.focus({ preventScroll: true });
-}
-
-function selectClock(id) {
-  if (id === clockStyle) return;
-  clockStyle = id;
-  store.set('clock', id);
-  audio.sfx.click();
-  const focusedIdx = [...root.querySelectorAll('.chip')].indexOf(document.activeElement);
-  renderLobby();
-  if (focusedIdx >= 0) root.querySelectorAll('.chip')[focusedIdx]?.focus({ preventScroll: true });
 }
 
 function start(g = game) {
   game = g;
   store.set('game', g);
-  paused = false;
-  setState('playing');
+  fx.clear();
+  resumeEngine();
+  kbd = false;
   if (g === 'memory') startMemory();
   else startSimon();
+  state = 'playing';
   audio.sfx.start();
-  ui.focusGame();
 }
 
 function finish() {
   if (state !== 'playing') return;
-  setState('over');
+  state = 'over';
   let score;
   let result;
   let title;
@@ -231,33 +227,24 @@ function finish() {
   if (game === 'memory') {
     const g = mem.g;
     const won = g.matches === g.pairs;
-    const timed = mem.clock === 'timed';
-    score = memoryFinalScore({ points: g.points, won, timeLeft: timed ? mem.timeLeft : 0 });
-    if (timed) result = scores.submit(score, ui.mode); // familyArcade:memory-cascade:best:<kid|pro>
-    else result = { best: scores.getBest(ui.mode), isNew: false };
-    const prev = memoryRecords();
-    const rec = updateRecords(prev, { won, moves: g.moves, seconds: mem.elapsed });
-    if (rec.newMoves) store.set(`record:moves:${ui.mode}`, String(rec.moves));
-    if (rec.newTime) store.set(`record:time:${ui.mode}`, String(rec.time));
+    score = memoryFinalScore({ points: g.points, won, timeLeft: mem.timeLeft });
+    result = scores.submit(score, ui.mode); // familyArcade:memory-cascade:best:<kid|pro>
     title = won ? 'Board cleared!' : "Time's up!";
     details = [
-      ['Deck', THEMES[mem.theme].name],
-      ['Pairs found', `${g.matches} of ${g.pairs}`],
-      ['Moves', rec.newMoves ? `${g.moves} · new record` : g.moves],
-      ['Time', won ? `${formatRecordTime(mem.elapsed)}${rec.newTime ? ' · new record' : ''}` : formatClock(mem.elapsed)]
+      ['Game', `Memory · ${THEMES[mem.theme].name}`],
+      ['Pairs found', `${g.matches} / ${g.pairs}`],
+      ['Moves', g.moves],
+      ['Time bonus', won ? timeBonus(mem.timeLeft) : 0],
+      ['Best streak', g.bestStreak]
     ];
-    if (timed) details.push(['Time bonus', won ? timeBonus(mem.timeLeft) : 0]);
-    else details.push(['Clock', 'Untimed (best score counts timed games)']);
-    details.push(['Best streak', g.bestStreak]);
-    if (!rec.newMoves && rec.moves) details.push(['Fewest moves', rec.moves]);
-    if (!rec.newTime && rec.time) details.push(['Fastest clear', formatRecordTime(rec.time)]);
   } else {
     score = simonScore(sim.s);
     result = scores.submit(score, ui.mode, 'simon'); // familyArcade:memory-cascade:best:simon:<kid|pro>
     title = 'Pattern ended';
     details = [
-      ['Rounds completed', sim.s.rounds],
-      ['Longest pattern', `${sim.s.rounds} ${sim.s.rounds === 1 ? 'note' : 'notes'}`]
+      ['Game', 'Pattern Cascade'],
+      ['Rounds', sim.s.rounds],
+      ['Longest pattern', sim.s.rounds]
     ];
   }
   result.isNew ? audio.sfx.highScore() : audio.sfx.gameOver();
@@ -265,325 +252,191 @@ function finish() {
 }
 
 // ---------------------------------------------------------------- Memory Match
-function boardShape() {
-  const s = memorySettings(ui.mode);
-  const b = els.board;
-  const portrait = b ? b.clientWidth < b.clientHeight : innerWidth < innerHeight;
-  return { cols: portrait ? s.rows : s.cols, rows: portrait ? s.cols : s.rows };
-}
-
-function layoutBoard() {
-  const b = els.board;
-  if (!b || !mem) return;
-  const { cols, rows } = boardShape();
-  const W = b.clientWidth;
-  const H = b.clientHeight;
-  const gap = Math.max(6, Math.min(16, Math.round(Math.min(W, H) / 50)));
-  const ratio = 120 / 190;
-  const cw = Math.max(40, Math.floor(Math.min((W - gap * (cols - 1)) / cols, ((H - gap * (rows - 1)) / rows) * ratio, 170)));
-  b.style.setProperty('--cols', cols);
-  b.style.setProperty('--cw', `${cw}px`);
-  b.style.setProperty('--gap', `${gap}px`);
-  b.setAttribute('aria-label', `Cards, ${cols} across and ${rows} down`);
-  mem.cols = cols;
-  mem.rows = rows;
-}
-
-function cardLabel(i) {
-  const c = mem.g.cards[i];
-  const name = EMBLEMS[c.face].name;
-  if (c.matched) return `Card ${i + 1}: ${name}, matched`;
-  if (c.faceUp || mem.phase === 'peek' || mem.phase === 'lost') return `Card ${i + 1}: ${name}, face up`;
-  return `Card ${i + 1}: face down`;
-}
-
 function startMemory() {
   const s = memorySettings(ui.mode);
   const g = createMemory(buildDeck(themeId, (s.cols * s.rows) / 2));
-  const n = g.cards.length;
-  const stagger = Math.min(0.035, 0.5 / n);
-  const dealTime = reduced ? 0 : (n - 1) * stagger + 0.45;
   mem = {
     g,
     theme: themeId,
-    clock: clockStyle,
     timeLimit: s.time,
     timeLeft: s.time,
-    elapsed: 0,
-    phase: dealTime > 0 ? 'deal' : s.peek > 0 ? 'peek' : 'play',
-    t: dealTime > 0 ? dealTime : s.peek,
-    peek: s.peek,
+    phase: s.peek > 0 ? 'peek' : 'play',
+    t: s.peek,
     hideT: 0,
     cursor: 0,
-    cols: s.cols,
-    rows: s.rows,
-    lastSec: -1,
-    shown: ''
+    anim: g.cards.map(() => 0),
+    pop: g.cards.map(() => 0),
+    lastSec: Math.ceil(s.time)
   };
-
-  const timed = clockStyle === 'timed';
-  const screen = h('section', { class: 'screen board-screen', 'aria-label': `Memory Match, ${THEMES[themeId].name} deck` });
-  const hud = h('div', { class: 'hud' });
-  hud.append(menuButton());
-  hud.append(h('div', { class: 'hud-stats' }, stat('Pairs', 'pairs', `0 of ${g.pairs}`) + stat('Moves', 'moves', '0') + stat('Score', 'score', '0')));
-  hud.append(h('div', { class: `hud-clock${timed ? '' : ' is-untimed'}` }, `<span class="stat-label">${timed ? 'Time left' : 'Time'}</span><span class="clock" data-clock>${timed ? formatClock(s.time) : '0:00'}</span>${timed ? '<span class="clock-bar" aria-hidden="true"><span class="clock-fill" data-fill></span></span>' : ''}`));
-  const note = h('div', { class: 'hud-note' });
-  const board = h('div', { class: `board${dealTime > 0 ? ' is-dealing' : ''}`, role: 'group' });
-  g.cards.forEach((c, i) => {
-    const card = h('button', { type: 'button', class: 'card', 'data-i': i, tabindex: i === 0 ? '0' : '-1', 'aria-label': `Card ${i + 1}: face down`, onclick: () => cardPressed(i) },
-      `<span class="card-turn"><span class="card-side card-back">${CARD_BACK}</span><span class="card-side card-face">${cardFaceSvg(c.face)}</span></span><span class="card-gild" aria-hidden="true"></span>`);
-    card.style.setProperty('--d', `${(i * stagger).toFixed(3)}s`);
-    card.style.setProperty('--i', i);
-    board.append(card);
-  });
-  screen.append(hud, note, board);
-  els = {
-    screen,
-    board,
-    note,
-    cards: [...board.children],
-    pairs: hud.querySelector('[data-pairs]'),
-    moves: hud.querySelector('[data-moves]'),
-    score: hud.querySelector('[data-score]'),
-    clockWrap: hud.querySelector('.hud-clock'),
-    clock: hud.querySelector('[data-clock]'),
-    fill: hud.querySelector('[data-fill]')
-  };
-  show(screen);
-  layoutBoard();
-  if (dealTime > 0) {
-    // Every card flies in from the deck at the bottom centre of the table.
-    const br = board.getBoundingClientRect();
-    els.cards.forEach((card, i) => {
-      const r = card.getBoundingClientRect();
-      card.style.setProperty('--dx', `${Math.round(br.left + br.width / 2 - (r.left + r.width / 2))}px`);
-      card.style.setProperty('--dy', `${Math.round(br.bottom - (r.top + r.height / 2))}px`);
-      card.style.setProperty('--rot', `${((i % 5) - 2) * 6}deg`);
-    });
-  }
-  syncMemory();
-  setNote();
-  announce(s.peek > 0 ? `${THEMES[themeId].name} deck dealt. Remember the cards before they turn over.` : `${THEMES[themeId].name} deck dealt, ${g.cards.length} cards. Find the pairs.`);
-}
-
-function setNote(msg, cls = '') {
-  if (!els.note) return;
-  if (mem?.phase === 'peek') {
-    els.note.className = 'hud-note is-peek';
-    els.note.innerHTML = `<span>Remember the cards · <span data-peek>${Math.max(1, Math.ceil(mem.t))}</span></span>`;
-    els.note.append(h('button', { type: 'button', class: 'btn btn-small', onclick: () => endPeek() }, 'Start now'));
-    return;
-  }
-  els.note.className = `hud-note ${cls}`;
-  els.note.textContent = msg ?? (mem?.phase === 'deal' ? 'Dealing…' : mem?.g.moves === 0 && mem?.g.first === null ? 'Turn over any two cards.' : '');
-}
-
-function endPeek() {
-  if (!mem || mem.phase !== 'peek') return;
-  mem.phase = 'play';
-  syncMemory();
-  setNote();
-  announce('The cards are face down. Find the pairs.');
-}
-
-function cardPressed(i) {
-  if (state !== 'playing' || !mem || ui.paused) return;
-  mem.cursor = i;
-  memoryFlip(i);
-}
-
-function floatPoints(i, text) {
-  const card = els.cards[i];
-  if (!card || !els.screen) return;
-  const sr = els.screen.getBoundingClientRect();
-  const r = card.getBoundingClientRect();
-  const f = h('span', { class: 'float-points', 'aria-hidden': 'true', text });
-  f.style.left = `${r.left - sr.left + r.width / 2}px`;
-  f.style.top = `${r.top - sr.top + r.height * 0.2}px`;
-  els.screen.append(f);
-  setTimeout(() => f.remove(), 900);
 }
 
 function memoryFlip(i) {
   if (!mem) return;
-  if (mem.phase === 'peek') return endPeek();
+  if (mem.phase === 'peek') {
+    mem.phase = 'play';
+    return;
+  }
   if (mem.phase !== 'play') return;
   const r = flipCard(mem.g, i);
   if (r.type === 'ignored') return;
   mem.cursor = i;
-  const name = EMBLEMS[mem.g.cards[i].face].name;
+  const L = boardLayout();
   if (r.type === 'first') {
     audio.sfx.flip(true);
     mem.hideT = 0;
-    setNote('Now turn over a second card.');
-    announce(`${name}.`);
   } else if (r.type === 'match') {
     audio.sfx.match(1 + Math.min(r.streak - 1, 6) * 0.06);
     for (const k of [r.a, r.b]) {
-      const el = els.cards[k];
-      el.classList.remove('is-gilding');
-      void el.offsetWidth; // restart the settle animation
-      el.classList.add('is-gilding');
+      const c = L.rect(k);
+      mem.pop[k] = 1;
+      fx.burst(c.x + c.w / 2, c.y + c.h / 2, { count: 14, colors: [C.accent3, C.accent2, '#ffffff'], speed: 180, size: 5, gravity: 120 });
     }
-    floatPoints(r.b, `+${r.points}`);
-    const streakText = r.streak > 1 ? ` · ${r.streak} in a row` : '';
-    setNote(`A pair of ${name.toLowerCase()} cards · +${r.points}${streakText}`, 'is-match');
-    announce(`Match: ${name}. ${mem.g.matches} of ${mem.g.pairs} pairs.${r.streak > 1 ? ` ${r.streak} in a row.` : ''}`);
+    const c = L.rect(r.b);
+    fx.floatText(c.x + c.w / 2, c.y, `+${r.points}`, { color: C.accent3, size: r.streak > 1 ? 26 : 22 });
     if (r.done) {
       mem.phase = 'won';
-      mem.t = reduced ? 0.8 : 1.4;
-      els.board.classList.add('is-won');
-      setNote('Every pair found', 'is-match');
+      mem.t = 1.1;
       audio.sfx.levelUp();
+      for (let k = 0; k < 6; k++) fx.burst(40 + Math.random() * (W() - 80), 140 + Math.random() * (H() - 220), { count: 18, colors: [C.accent, C.accent2, C.accent3], speed: 240 });
     }
   } else if (r.type === 'mismatch') {
     audio.tone({ freq: 330, to: 220, dur: 0.18, type: 'triangle', vol: 0.3 });
     mem.hideT = memorySettings(ui.mode).mismatchDelay;
-    const other = EMBLEMS[mem.g.cards[r.a].face].name;
-    setNote(`${other} and ${name} don't match. Remember where they are.`, 'is-miss');
-    announce(`${name}. No match with ${other}.`);
-  }
-  syncMemory();
-}
-
-function syncMemory() {
-  const m = mem;
-  if (!m || !els.cards) return;
-  const pending = new Set(m.g.pending || []);
-  m.g.cards.forEach((c, i) => {
-    const el = els.cards[i];
-    const up = c.faceUp || c.matched || m.phase === 'peek' || m.phase === 'lost';
-    el.classList.toggle('is-up', up);
-    el.classList.toggle('is-matched', c.matched);
-    el.classList.toggle('is-miss', pending.has(i));
-    el.setAttribute('aria-label', cardLabel(i));
-    if (c.matched) el.setAttribute('aria-disabled', 'true');
-    else el.removeAttribute('aria-disabled');
-  });
-  els.pairs.textContent = `${m.g.matches} of ${m.g.pairs}`;
-  els.moves.textContent = String(m.g.moves);
-  els.score.textContent = String(m.g.points);
-  els.board.classList.toggle('is-lost', m.phase === 'lost');
-}
-
-function focusCursor() {
-  if (!mem || !els.cards) return;
-  els.cards.forEach((el, i) => el.setAttribute('tabindex', i === mem.cursor ? '0' : '-1'));
-  els.cards[mem.cursor]?.focus({ preventScroll: true });
-}
-
-function updateClockText() {
-  const m = mem;
-  const timed = m.clock === 'timed';
-  const shown = timed ? formatClock(m.timeLeft) : formatClock(Math.floor(m.elapsed));
-  if (shown !== m.shown) {
-    m.shown = shown;
-    els.clock.textContent = shown;
-  }
-  if (timed && els.fill) {
-    els.fill.style.transform = `scaleX(${Math.max(0, Math.min(1, m.timeLeft / m.timeLimit)).toFixed(4)})`;
-    const low = m.timeLeft <= 10 && m.phase === 'play';
-    if (els.clockWrap.classList.contains('is-low') !== low) els.clockWrap.classList.toggle('is-low', low);
   }
 }
 
 function updateMemory(dt) {
   const m = mem;
-  if (m.phase === 'deal') {
+  if (m.phase === 'peek') {
     m.t -= dt;
-    if (m.t <= 0) {
-      els.board.classList.remove('is-dealing');
-      m.phase = m.peek > 0 ? 'peek' : 'play';
-      m.t = m.peek;
-      syncMemory();
-      setNote();
-    }
-  } else if (m.phase === 'peek') {
-    const before = Math.ceil(m.t);
-    m.t -= dt;
-    if (m.t <= 0) endPeek();
-    else if (Math.ceil(m.t) !== before) {
-      const p = els.note.querySelector('[data-peek]');
-      if (p) p.textContent = String(Math.ceil(m.t));
-    }
+    if (m.t <= 0) m.phase = 'play';
   } else if (m.phase === 'play') {
-    m.elapsed = tickElapsed(m.elapsed, dt);
-    if (m.clock === 'timed') {
-      const r = tickTimer(m.timeLeft, dt);
-      m.timeLeft = r.timeLeft;
-      const sec = Math.ceil(m.timeLeft);
-      if (sec !== m.lastSec) {
-        m.lastSec = sec;
-        if (sec <= 10 && sec > 0) audio.tone({ freq: 1250, dur: 0.035, type: 'square', vol: 0.12 });
-        if (sec === 10) announce('10 seconds left.');
-      }
-      if (r.expired) {
-        m.phase = 'lost';
-        m.t = 1.6;
-        hideMismatch(m.g);
-        audio.sfx.hit();
-        setNote("Time's up. Here is where every card was.", 'is-miss');
-        announce("Time's up.");
-        syncMemory();
-      }
+    const r = tickTimer(m.timeLeft, dt);
+    m.timeLeft = r.timeLeft;
+    const sec = Math.ceil(m.timeLeft);
+    if (sec !== m.lastSec) {
+      m.lastSec = sec;
+      if (sec <= 10 && sec > 0) audio.tone({ freq: 1250, dur: 0.035, type: 'square', vol: 0.12 });
+    }
+    if (r.expired) {
+      m.phase = 'lost';
+      m.t = 1.3;
+      hideMismatch(m.g);
+      audio.sfx.hit();
+      fx.shake(6, 0.3);
     }
     if (m.hideT > 0) {
       m.hideT -= dt;
-      if (m.hideT <= 0 && hideMismatch(m.g)) syncMemory();
+      if (m.hideT <= 0) hideMismatch(m.g);
     }
   } else {
     m.t -= dt;
     if (m.t <= 0) finish();
   }
-  updateClockText();
+  const speed = reduced ? 12 : 5.5;
+  m.g.cards.forEach((c, i) => {
+    const target = c.faceUp || c.matched || m.phase === 'peek' || m.phase === 'lost' ? 1 : 0;
+    m.anim[i] = target > m.anim[i] ? Math.min(1, m.anim[i] + dt * speed) : Math.max(0, m.anim[i] - dt * speed);
+    m.pop[i] = Math.max(0, m.pop[i] - dt * 2.5);
+  });
+}
+
+function drawCard(ctx, r, card, a, pop, focused) {
+  const shown = a > 0.5;
+  const sx = Math.max(0.04, Math.abs(Math.cos(a * Math.PI)));
+  const bump = reduced ? 1 : 1 + 0.12 * Math.sin(pop * Math.PI);
+  const cx = r.x + r.w / 2;
+  const cy = r.y + r.h / 2;
+  const rad = Math.max(8, r.w * 0.14);
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(sx * bump, bump);
+  ctx.translate(-r.w / 2, -r.h / 2);
+  // drop shadow
+  ctx.fillStyle = 'rgb(0 0 0 / 30%)';
+  rr(ctx, 2, 5, r.w, r.h, rad);
+  ctx.fill();
+  if (!shown) {
+    const g = ctx.createLinearGradient(0, 0, r.w, r.h);
+    g.addColorStop(0, '#2a5a86');
+    g.addColorStop(1, '#173455');
+    ctx.fillStyle = g;
+    rr(ctx, 0, 0, r.w, r.h, rad);
+    ctx.fill();
+    ctx.strokeStyle = 'rgb(255 255 255 / 18%)';
+    ctx.lineWidth = 2;
+    rr(ctx, 5, 5, r.w - 10, r.h - 10, rad * 0.7);
+    ctx.stroke();
+    spark(ctx, r.w / 2, r.h / 2, r.w * 0.24, C.accent3);
+    spark(ctx, r.w * 0.24, r.h * 0.22, r.w * 0.08, C.accent2);
+    spark(ctx, r.w * 0.78, r.h * 0.8, r.w * 0.07, C.accent);
+  } else {
+    ctx.fillStyle = card.matched ? '#e9fff5' : '#fff8ec';
+    rr(ctx, 0, 0, r.w, r.h, rad);
+    ctx.fill();
+    if (card.matched) {
+      ctx.strokeStyle = C.accent2;
+      ctx.lineWidth = 4;
+      rr(ctx, 2, 2, r.w - 4, r.h - 4, rad - 1);
+      ctx.stroke();
+    }
+    emoji(ctx, card.face, r.w / 2, r.h / 2, r.w * 0.58);
+  }
+  ctx.restore();
+  if (focused) {
+    ctx.strokeStyle = C.accent3;
+    ctx.lineWidth = 4;
+    ctx.setLineDash([10, 6]);
+    rr(ctx, r.x - 5, r.y - 5, r.w + 10, r.h + 10, rad + 4);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+}
+
+function renderMemory(ctx) {
+  const m = mem;
+  const L = boardLayout();
+  const theme = THEMES[m.theme];
+  // HUD
+  const w = W();
+  text(ctx, w < 520 ? `${theme.name} ${m.g.matches}/${m.g.pairs}` : `${theme.name} · ${m.g.matches}/${m.g.pairs} pairs`, w / 2, 26, { size: w < 520 ? 19 : 22 });
+  text(ctx, `Score ${m.g.points}`, w / 2, 54, { size: 16, weight: 700, color: C.muted });
+  const low = m.timeLeft <= 10 && m.phase === 'play';
+  text(ctx, fmtTime(m.timeLeft), w - 18, 34, { size: 30, align: 'right', color: low ? C.danger : C.text });
+  // timer bar
+  const frac = clamp(m.timeLeft / m.timeLimit, 0, 1);
+  ctx.fillStyle = 'rgb(255 255 255 / 12%)';
+  rr(ctx, 12, 72, w - 24, 10, 5);
+  ctx.fill();
+  ctx.fillStyle = low ? C.danger : frac < 0.4 ? C.accent : C.accent2;
+  rr(ctx, 12, 72, Math.max(10, (w - 24) * frac), 10, 5);
+  ctx.fill();
+
+  m.g.cards.forEach((card, i) => drawCard(ctx, L.rect(i), card, m.anim[i], m.pop[i], kbd && i === m.cursor && m.phase === 'play'));
+
+  if (m.phase === 'peek') banner(ctx, `Remember them! ${Math.ceil(m.t)}`, 'Tap any card to start now');
+  else if (m.phase === 'won') banner(ctx, 'All pairs found! ✨');
+  else if (m.phase === 'lost') banner(ctx, "Time's up!");
+}
+
+function banner(ctx, title, sub) {
+  const w = Math.min(W() - 40, 460);
+  const h = sub ? 92 : 70;
+  const x = W() / 2 - w / 2;
+  const y = H() / 2 - h / 2;
+  ctx.fillStyle = 'rgb(13 27 42 / 88%)';
+  rr(ctx, x, y, w, h, 18);
+  ctx.fill();
+  ctx.strokeStyle = C.accent3;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  text(ctx, title, W() / 2, y + (sub ? 34 : h / 2), { size: 28 });
+  if (sub) text(ctx, sub, W() / 2, y + 66, { size: 16, weight: 600, color: C.muted });
 }
 
 // ---------------------------------------------------------------- Pattern Cascade
 function startSimon() {
-  sim = { s: createSimon(ui.mode), phase: 'show', t: -0.8, step: -1, showLit: -1, press: -1, pressT: 0, hint: -1, lastIndex: 0, litMask: '' };
-  const screen = h('section', { class: 'screen pattern-screen', 'aria-label': 'Pattern Cascade' });
-  const hud = h('div', { class: 'hud' });
-  hud.append(menuButton());
-  const kid = simonSettings(ui.mode).mistakes > 0;
-  hud.append(h('div', { class: 'hud-stats' }, stat('Round', 'round', '1') + stat('Best', 'best', String(bestFor('simon') ?? 0)) + (kid ? stat('Spare try', 'spare', '1 left') : '')));
-  hud.append(h('div', { class: 'hud-clock is-empty', 'aria-hidden': 'true' }));
-  const board = h('div', { class: 'pattern', role: 'group', 'aria-label': 'Arcana' });
-  ARCANA.forEach((id, i) => {
-    const e = EMBLEMS[id];
-    board.append(
-      h('button', { type: 'button', class: `arcanum t${i} tone-${e.tone}`, 'data-tile': i, 'aria-label': `${e.name} (key ${i + 1})`, onpointerdown: (ev) => { if (ev.button === 0) { ev.preventDefault(); simonPress(i); } }, onclick: (ev) => { if (ev.detail === 0) simonPress(i); } },
-        `<span class="arcanum-frame">${emblemSvg(id, 'arcanum-emblem')}<span class="arcanum-name">${e.name}</span><span class="arcanum-key" aria-hidden="true"><span>${i + 1}</span><svg viewBox="0 0 24 24" focusable="false"><path d="${ARROW_PATHS[i]}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span></span>`)
-    );
-  });
-  board.append(h('div', { class: 'pattern-core', 'aria-hidden': 'true' }, '<span class="core-msg" data-msg>Watch</span><span class="core-sub" data-sub>1 note</span>'));
-  screen.append(hud, h('div', { class: 'hud-note', text: '' }), board);
-  els = {
-    screen,
-    board,
-    note: screen.querySelector('.hud-note'),
-    tiles: [...board.querySelectorAll('.arcanum')],
-    msg: board.querySelector('[data-msg]'),
-    sub: board.querySelector('[data-sub]'),
-    round: hud.querySelector('[data-round]'),
-    best: hud.querySelector('[data-best]'),
-    spare: hud.querySelector('[data-spare]')
-  };
-  show(screen);
-  layoutPattern();
-  syncSimonText();
-}
-
-function layoutPattern() {
-  const b = els.board;
-  if (!b || !sim) return;
-  const W = b.clientWidth;
-  const H = b.clientHeight;
-  const gap = Math.max(8, Math.min(18, Math.round(Math.min(W, H) / 40)));
-  const ratio = 3 / 4; // arcana are tall cards
-  const tw = Math.max(64, Math.floor(Math.min((W - gap * 2) / 3, ((H - gap * 2) / 3) * ratio, 190)));
-  b.style.setProperty('--tw', `${tw}px`);
-  b.style.setProperty('--th', `${Math.round(tw / ratio)}px`);
-  b.style.setProperty('--tg', `${gap}px`);
+  sim = { s: createSimon(ui.mode), phase: 'show', t: -0.8, step: -1, lit: [0, 0, 0, 0], hint: -1, msg: '' };
 }
 
 function playNote(i, dur) {
@@ -592,93 +445,54 @@ function playNote(i, dur) {
 }
 
 function simonPress(tile) {
-  if (state !== 'playing' || !sim || sim.phase !== 'input' || ui.paused || paused) return;
-  sim.press = tile;
-  sim.pressT = 0.28;
+  if (!sim || sim.phase !== 'input') return;
+  sim.lit[tile] = 1;
   const r = pressTile(sim.s, tile);
+  const T = simonLayout().tiles[tile];
   if (r === 'over') {
     audio.tone({ freq: 150, to: 80, dur: 0.4, type: 'sawtooth', vol: 0.25 });
+    fx.shake(8, 0.35);
     sim.hint = sim.s.seq[sim.lastIndex ?? 0];
     sim.phase = 'fail';
-    sim.t = 1.6;
-    els.tiles[tile].classList.add('is-wrong');
-    announce(`Not ${EMBLEMS[ARCANA[tile]].name}. The next one was ${EMBLEMS[ARCANA[sim.hint]].name}.`);
-  } else {
-    playNote(tile, 0.3);
-    sim.lastIndex = sim.s.index;
-    if (r === 'complete') {
-      sim.phase = 'success';
-      sim.t = 0.85;
-      audio.sfx.coin(1 + Math.min(sim.s.rounds, 12) * 0.03);
-      announce(`Round ${sim.s.rounds} complete.`);
-    } else if (r === 'retry') {
-      audio.tone({ freq: 260, to: 200, dur: 0.25, type: 'triangle', vol: 0.3 });
-      sim.phase = 'retry';
-      sim.t = 1.4;
-      els.tiles[tile].classList.add('is-wrong');
-      announce('Not quite. You used your spare try: watch the same pattern again.');
-    }
+    sim.t = 1.4;
+    return;
   }
-  syncSimonText();
-  syncSimonLit();
-}
-
-function syncSimonText() {
-  const s = sim;
-  const n = s.s.seq.length;
-  const msg = { show: 'Watch', input: 'Your turn', success: 'Yes!', retry: 'Once more', fail: 'Not quite' }[s.phase];
-  const sub = {
-    show: `${n} ${n === 1 ? 'note' : 'notes'}`,
-    input: `${s.s.index} of ${n}`,
-    success: 'One more note next',
-    retry: 'Same pattern again',
-    fail: `It was the ${EMBLEMS[ARCANA[s.hint]]?.name ?? ''}`
-  }[s.phase];
-  if (els.msg.textContent !== msg) els.msg.textContent = msg;
-  if (els.sub.textContent !== sub) els.sub.textContent = sub;
-  els.board.dataset.phase = s.phase;
-  els.round.textContent = String(n);
-  if (els.spare) els.spare.textContent = s.s.mistakesLeft > 0 ? '1 left' : 'used';
-}
-
-function syncSimonLit() {
-  const s = sim;
-  let mask = '';
-  for (let i = 0; i < TILE_COUNT; i++) {
-    const lit = s.showLit === i || (s.press === i && s.pressT > 0);
-    mask += lit ? '1' : '0';
+  playNote(tile, 0.3);
+  sim.lastIndex = sim.s.index;
+  if (r === 'complete') {
+    fx.burst(T.cx, T.cy, { count: 16, colors: [TILE_COLORS[tile], '#ffffff', C.accent3], speed: 200, gravity: 80 });
+    fx.floatText(simonLayout().cx, simonLayout().cy - 70, `${sim.s.rounds}!`, { color: C.accent3, size: 30 });
+    sim.phase = 'success';
+    sim.t = 0.85;
+    audio.sfx.coin(1 + Math.min(sim.s.rounds, 12) * 0.03);
+  } else if (r === 'retry') {
+    audio.tone({ freq: 260, to: 200, dur: 0.25, type: 'triangle', vol: 0.3 });
+    fx.shake(4, 0.2);
+    sim.phase = 'retry';
+    sim.t = 1.4;
   }
-  mask += s.phase === 'fail' ? `h${s.hint}` : '';
-  if (mask === s.litMask) return;
-  s.litMask = mask;
-  els.tiles.forEach((t, i) => {
-    t.classList.toggle('is-lit', mask[i] === '1');
-    t.classList.toggle('is-hint', s.phase === 'fail' && s.hint === i);
-  });
 }
 
 function updateSimon(dt) {
   const s = sim;
-  if (s.pressT > 0) s.pressT -= dt;
-  const prevPhase = s.phase;
+  for (let i = 0; i < TILE_COUNT; i++) s.lit[i] = Math.max(0, s.lit[i] - dt * 3.2);
   if (s.phase === 'show') {
     s.t += dt;
-    s.showLit = -1;
-    if (s.t >= 0) {
-      const { on, off } = replayTiming(ui.mode, s.s.seq.length);
-      const step = Math.floor(s.t / (on + off));
-      const within = s.t - step * (on + off);
-      if (step >= s.s.seq.length) {
-        s.phase = 'input';
-        s.lastIndex = 0;
-        announce('Your turn.');
-      } else if (within < on) {
-        const tile = s.s.seq[step];
-        s.showLit = tile;
-        if (step !== s.step) {
-          s.step = step;
-          playNote(tile, on * 0.95);
-        }
+    if (s.t < 0) return;
+    const { on, off } = replayTiming(ui.mode, s.s.seq.length);
+    const step = Math.floor(s.t / (on + off));
+    const within = s.t - step * (on + off);
+    if (step >= s.s.seq.length) {
+      s.phase = 'input';
+      s.lastIndex = 0;
+      return;
+    }
+    const tile = s.s.seq[step];
+    if (within < on) {
+      s.lit[tile] = 1;
+      if (step !== s.step) {
+        s.step = step;
+        playNote(tile, on * 0.95);
       }
     }
   } else if (s.phase === 'success') {
@@ -688,7 +502,6 @@ function updateSimon(dt) {
       s.phase = 'show';
       s.t = -0.35;
       s.step = -1;
-      announce(`Watch: ${s.s.seq.length} notes.`);
     }
   } else if (s.phase === 'retry') {
     s.t -= dt;
@@ -699,86 +512,246 @@ function updateSimon(dt) {
     }
   } else if (s.phase === 'fail') {
     s.t -= dt;
+    if (s.hint >= 0) s.lit[s.hint] = 0.55 + 0.45 * Math.abs(Math.sin(s.t * 6));
     if (s.t <= 0) finish();
   }
-  if (s.phase !== prevPhase) {
-    els.tiles.forEach((t) => s.phase !== 'fail' && t.classList.remove('is-wrong'));
-    syncSimonText();
-  } else if (s.phase === 'input') syncSimonText();
-  syncSimonLit();
 }
 
-// ---------------------------------------------------------------- keyboard
-const DIRS = { ArrowUp: 'up', KeyW: 'up', ArrowRight: 'right', KeyD: 'right', ArrowDown: 'down', KeyS: 'down', ArrowLeft: 'left', KeyA: 'left' };
-const TILE_KEYS = { Digit1: 'tile1', Numpad1: 'tile1', Digit2: 'tile2', Numpad2: 'tile2', Digit3: 'tile3', Numpad3: 'tile3', Digit4: 'tile4', Numpad4: 'tile4' };
-const SELECT = new Set(['Enter', 'Space', 'NumpadEnter']);
+function renderSimon(ctx) {
+  const s = sim;
+  const L = simonLayout();
+  const w = W();
+  const mode = simonSettings(ui.mode);
+  text(ctx, `Round ${s.s.seq.length}`, w / 2, 26, { size: w < 560 ? 20 : 24 });
+  text(ctx, `Best ${bestFor('simon') ?? 0}`, w / 2, 54, { size: 16, weight: 700, color: C.muted });
+  if (mode.mistakes > 0) {
+    const left = s.s.mistakesLeft;
+    text(ctx, left > 0 ? 'Spare try' : 'No spare', w - 18, 26, { size: 15, weight: 700, color: C.muted, align: 'right' });
+    text(ctx, left > 0 ? '💛' : '🤍', w - 18, 54, { size: 22, align: 'right', font: EMOJI_FONT });
+  }
 
-window.addEventListener('keydown', (e) => {
-  if (e.ctrlKey || e.metaKey || e.altKey) return;
-  const t = e.target;
-  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
-  if (t?.closest?.('.arcade-header, .arcade-footer, dialog')) return; // those controls keep their own keys
-  if (ui.isBlocking() || ui.paused) return;
-  const onControl = !!t && (t.tagName === 'BUTTON' || t.tagName === 'A');
-  const dir = DIRS[e.code];
+  L.tiles.forEach((T, i) => {
+    const lit = s.lit[i];
+    const grow = reduced ? 0 : lit * 6;
+    const x = T.x - grow / 2;
+    const y = T.y - grow / 2;
+    const sz = T.w + grow;
+    ctx.save();
+    if (lit > 0.05) {
+      ctx.shadowColor = TILE_COLORS[i];
+      ctx.shadowBlur = 30 * lit;
+    }
+    ctx.fillStyle = TILE_COLORS[i];
+    ctx.globalAlpha = 0.32 + 0.68 * lit;
+    rr(ctx, x, y, sz, sz, sz * 0.22);
+    ctx.fill();
+    ctx.restore();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = TILE_COLORS[i];
+    ctx.lineWidth = 3;
+    rr(ctx, x, y, sz, sz, sz * 0.22);
+    ctx.stroke();
+    if (lit > 0.3) {
+      ctx.fillStyle = `rgb(255 255 255 / ${Math.round(lit * 35)}%)`;
+      rr(ctx, x + sz * 0.12, y + sz * 0.1, sz * 0.76, sz * 0.22, sz * 0.11);
+      ctx.fill();
+    }
+    text(ctx, String(i + 1), T.cx, T.cy - T.w * 0.06, { size: T.w * 0.36, color: lit > 0.4 ? '#0d1b2a' : '#ffffff' });
+    text(ctx, TILE_ARROWS[i], T.cx, T.cy + T.w * 0.28, { size: T.w * 0.18, weight: 700, color: lit > 0.4 ? '#0d1b2a' : 'rgb(255 255 255 / 75%)' });
+  });
+
+  // centre status
+  const r = L.s * 0.48;
+  ctx.fillStyle = 'rgb(13 27 42 / 92%)';
+  ctx.beginPath();
+  ctx.arc(L.cx, L.cy, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgb(255 255 255 / 20%)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  const msg = { show: 'Watch', input: 'Your turn', success: 'Yes!', retry: 'Oops!', fail: 'Oh no!' }[s.phase];
+  const sub = {
+    show: `${s.s.seq.length} note${s.s.seq.length > 1 ? 's' : ''}`,
+    input: `${s.s.index} / ${s.s.seq.length}`,
+    success: 'One more…',
+    retry: 'Try again',
+    fail: 'This one'
+  }[s.phase];
+  const fs = Math.max(14, r * 0.34);
+  text(ctx, msg, L.cx, L.cy - fs * 0.35, { size: fs, color: s.phase === 'fail' ? C.danger : s.phase === 'input' ? C.accent2 : C.text });
+  text(ctx, sub, L.cx, L.cy + fs * 0.7, { size: fs * 0.62, weight: 600, color: C.muted });
+}
+
+// ---------------------------------------------------------------- title screen
+function renderTitle(ctx) {
+  const L = titleLayout();
+  const w = W();
+  text(ctx, 'Choose a game', w / 2, 40, { size: 30 });
+  text(ctx, ui.mode === 'pro' ? 'Pro Mode' : 'Kid Mode', w / 2, 72, { size: 16, weight: 700, color: ui.mode === 'pro' ? C.accent : C.accent2 });
+
+  for (const g of ['memory', 'simon']) {
+    const r = L.cards[g];
+    const sel = game === g;
+    ctx.save();
+    if (sel) {
+      ctx.shadowColor = C.accent;
+      ctx.shadowBlur = 22;
+    }
+    ctx.fillStyle = sel ? '#21486b' : 'rgb(27 58 87 / 70%)';
+    rr(ctx, r.x, r.y, r.w, r.h, 20);
+    ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = sel ? C.accent : 'rgb(255 255 255 / 18%)';
+    ctx.lineWidth = sel ? 4 : 2;
+    rr(ctx, r.x, r.y, r.w, r.h, 20);
+    ctx.stroke();
+
+    const best = bestFor(g);
+    const s = memorySettings(ui.mode);
+    const desc = g === 'memory' ? `${s.cols}×${s.rows} cards · ${fmtTime(s.time)}` : ui.mode === 'pro' ? 'Fast · no spare tries' : 'Slower · 1 spare try';
+    if (L.wide) {
+      drawGameIcon(ctx, g, r.x + r.w / 2, r.y + 70, 54);
+      text(ctx, GAMES[g], r.x + r.w / 2, r.y + 138, { size: 24 });
+      text(ctx, desc, r.x + r.w / 2, r.y + 166, { size: 15, weight: 600, color: C.muted });
+      text(ctx, `Best: ${best ?? '—'}`, r.x + r.w / 2, r.y + 192, { size: 16, weight: 800, color: C.accent3 });
+    } else {
+      drawGameIcon(ctx, g, r.x + 62, r.y + r.h / 2, 40);
+      const tx = r.x + 124;
+      text(ctx, GAMES[g], tx, r.y + 34, { size: 21, align: 'left' });
+      text(ctx, desc, tx, r.y + 62, { size: 14, weight: 600, color: C.muted, align: 'left' });
+      text(ctx, `Best: ${best ?? '—'}`, tx, r.y + 90, { size: 15, weight: 800, color: C.accent3, align: 'left' });
+    }
+  }
+
+  const dim = game !== 'memory';
+  ctx.globalAlpha = dim ? 0.45 : 1;
+  text(ctx, 'Memory theme', w / 2, L.chips[0].y - 14, { size: 14, weight: 700, color: C.muted });
+  for (const c of L.chips) {
+    const sel = c.id === themeId;
+    ctx.fillStyle = sel ? C.accent3 : 'rgb(255 255 255 / 10%)';
+    rr(ctx, c.x, c.y, c.w, c.h, 28);
+    ctx.fill();
+    const th = THEMES[c.id];
+    const narrow = c.w < 120;
+    emoji(ctx, th.icon, c.x + (narrow ? c.w / 2 : 30), c.y + (narrow ? 20 : c.h / 2), narrow ? 22 : 26);
+    text(ctx, th.name, narrow ? c.x + c.w / 2 : c.x + 52, narrow ? c.y + 44 : c.y + c.h / 2, { size: narrow ? 13 : 17, align: narrow ? 'center' : 'left', color: sel ? '#0d1b2a' : C.text });
+  }
+  ctx.globalAlpha = 1;
+
+  const p = L.play;
+  const pulse = reduced ? 0 : Math.sin(clock * 3) * 3;
+  const grd = ctx.createLinearGradient(p.x, p.y, p.x + p.w, p.y + p.h);
+  grd.addColorStop(0, C.accent);
+  grd.addColorStop(1, '#ff5f6d');
+  ctx.fillStyle = grd;
+  rr(ctx, p.x - pulse, p.y - pulse / 2, p.w + pulse * 2, p.h + pulse, 33);
+  ctx.fill();
+  text(ctx, `Play ${game === 'memory' ? 'Memory' : 'Pattern'}`, p.x + p.w / 2, p.y + p.h / 2, { size: 24, color: '#1a0d00' });
+  if (H() - (p.y + p.h) > 40) text(ctx, 'Enter to play · ← → game · ↑ ↓ theme', w / 2, p.y + p.h + 26, { size: 13, weight: 600, color: C.muted });
+}
+
+function drawGameIcon(ctx, g, x, y, size) {
+  if (g === 'memory') {
+    const cw = size * 0.62;
+    const chh = cw * 1.12;
+    [-1, 0, 1].forEach((k, i) => {
+      ctx.save();
+      ctx.translate(x + k * cw * 0.72, y + Math.abs(k) * 4);
+      ctx.rotate(k * 0.18);
+      ctx.fillStyle = i === 1 ? '#fff8ec' : '#2a5a86';
+      rr(ctx, -cw / 2, -chh / 2, cw, chh, 8);
+      ctx.fill();
+      if (i === 1) emoji(ctx, THEMES[themeId].icon, 0, 0, cw * 0.62);
+      else spark(ctx, 0, 0, cw * 0.26, C.accent3);
+      ctx.restore();
+    });
+  } else {
+    const s = size * 0.42;
+    const d = s * 1.08;
+    [[0, -d], [d, 0], [0, d], [-d, 0]].forEach(([dx, dy], i) => {
+      const lit = Math.floor(clock * 2.2) % 4 === i && !reduced;
+      ctx.fillStyle = TILE_COLORS[i];
+      ctx.globalAlpha = lit ? 1 : 0.55;
+      rr(ctx, x + dx - s / 2, y + dy - s / 2, s, s, s * 0.24);
+      ctx.fill();
+    });
+    ctx.globalAlpha = 1;
+  }
+}
+
+// ---------------------------------------------------------------- input
+function onDir(dir) {
   if (state === 'ready') {
-    if (dir === 'left' || dir === 'right') {
-      e.preventDefault();
-      selectGame(dir === 'left' ? 'memory' : 'simon');
-    } else if ((dir === 'up' || dir === 'down') && game === 'memory') {
-      e.preventDefault();
+    if (dir === 'left' || dir === 'right') selectGame(dir === 'left' ? 'memory' : 'simon');
+    else {
       const i = THEME_IDS.indexOf(themeId);
       selectTheme(THEME_IDS[(i + (dir === 'down' ? 1 : THEME_IDS.length - 1)) % THEME_IDS.length]);
-    } else if (SELECT.has(e.code) && !onControl) {
-      e.preventDefault();
-      start();
     }
     return;
   }
   if (state !== 'playing') return;
-  if (e.code === 'KeyM') {
-    e.preventDefault();
-    toMenu();
-    return;
-  }
   if (game === 'memory' && mem) {
-    if (dir) {
-      e.preventDefault();
-      mem.cursor = moveCursor(mem.cursor, dir, mem.cols, mem.rows);
-      focusCursor();
-    } else if (SELECT.has(e.code) && (!onControl || t.classList.contains('card'))) {
-      // Cards handle Enter/Space here (not as a native click) so every keyboard path behaves alike.
-      e.preventDefault();
-      if (e.repeat) return;
-      if (t?.classList?.contains('card')) mem.cursor = Number(t.dataset.i);
-      if (mem.phase === 'peek') endPeek();
-      else {
-        memoryFlip(mem.cursor);
-        focusCursor();
+    kbd = true;
+    const L = boardLayout();
+    mem.cursor = moveCursor(mem.cursor, dir, L.cols, L.rows);
+  } else if (game === 'simon') simonPress(KEY_TILE[dir]);
+}
+
+for (const d of ['up', 'down', 'left', 'right']) input.on(d, () => onDir(d));
+input.on('select', () => {
+  if (state === 'ready') start();
+  else if (state === 'playing' && game === 'memory') {
+    kbd = true;
+    memoryFlip(mem.cursor);
+  }
+});
+for (let i = 1; i <= 4; i++) {
+  input.on(`tile${i}`, () => {
+    if (state === 'playing' && game === 'simon') simonPress(KEY_TILE[`tile${i}`]);
+  });
+}
+input.on('menu', () => {
+  if (state === 'playing') toMenu();
+});
+
+input.on('pointerdown', ({ x, y }) => {
+  if (state === 'ready') {
+    const L = titleLayout();
+    if (hit(L.play, x, y)) return start();
+    for (const g of ['memory', 'simon']) {
+      if (hit(L.cards[g], x, y)) {
+        if (game === g) return start();
+        return selectGame(g);
       }
     }
-  } else if (game === 'simon' && sim) {
-    const action = TILE_KEYS[e.code] || dir;
-    if (action && KEY_TILE[action] !== undefined) {
-      e.preventDefault();
-      if (!e.repeat) simonPress(KEY_TILE[action]);
+    for (const c of L.chips) {
+      if (hit(c, x, y)) {
+        selectGame('memory');
+        return selectTheme(c.id);
+      }
     }
+    return;
+  }
+  if (state !== 'playing') return;
+  if (hit(menuBtn(), x, y)) return toMenu();
+  if (game === 'memory' && mem) {
+    kbd = false;
+    const L = boardLayout();
+    for (let i = 0; i < mem.g.cards.length; i++) {
+      if (hit(L.rect(i), x, y)) return memoryFlip(i);
+    }
+    if (mem.phase === 'peek') mem.phase = 'play';
+  } else if (game === 'simon') {
+    const L = simonLayout();
+    L.tiles.forEach((T, i) => hit(T, x, y) && simonPress(i));
   }
 });
 
 // ---------------------------------------------------------------- kit hooks
 ui.bind({
   canPause: () => state === 'playing',
-  onPause: () => {
-    paused = true;
-    root.classList.add('is-paused');
-  },
-  onResume: () => {
-    paused = false;
-    last = 0;
-    acc = 0;
-    root.classList.remove('is-paused');
-  },
+  onPause: () => engine.pause(),
+  onResume: () => engine.resume(),
   onRestart: () => start(game),
   onModeChange: () => toMenu()
 });
@@ -788,13 +761,10 @@ kit.expose({
     state,
     game,
     theme: themeId,
-    clock: clockStyle,
     mode: ui.mode,
     score: game === 'memory' ? mem?.g.points ?? 0 : sim ? simonScore(sim.s) : 0,
     phase: (game === 'memory' ? mem?.phase : sim?.phase) ?? null,
     timeLeft: mem ? Math.round(mem.timeLeft * 10) / 10 : null,
-    elapsed: mem ? Math.round(mem.elapsed * 10) / 10 : null,
-    moves: mem ? mem.g.moves : null,
     pairs: mem ? `${mem.g.matches}/${mem.g.pairs}` : null,
     sequence: sim ? sim.s.seq.length : null
   }),
@@ -806,28 +776,50 @@ kit.expose({
   }
 });
 
-// ---------------------------------------------------------------- loop + layout
-let acc = 0;
-let last = 0;
-function frame(now) {
-  requestAnimationFrame(frame);
-  const dt = last ? (now - last) / 1000 : 0;
-  last = now;
-  if (paused || ui.paused || state !== 'playing') return;
-  const r = advance(acc, dt);
-  acc = r.acc;
-  for (let i = 0; i < r.steps && state === 'playing'; i++) {
-    if (game === 'memory' && mem) updateMemory(STEP);
-    else if (game === 'simon' && sim) updateSimon(STEP);
+// ---------------------------------------------------------------- loop
+function update(dt) {
+  clock += dt;
+  fx.update(dt);
+  if (state === 'playing' || state === 'over') {
+    if (game === 'memory' && mem) {
+      if (state === 'playing') updateMemory(dt);
+    } else if (sim && state === 'playing') updateSimon(dt);
   }
 }
 
-new ResizeObserver(() => {
-  if (state === 'ready') return;
-  if (game === 'memory') layoutBoard();
-  else layoutPattern();
-}).observe(root);
+function render(ctx, view) {
+  VIEW = view;
+  const g = ctx.createLinearGradient(0, 0, view.width * 0.4, view.height);
+  g.addColorStop(0, C.bg2);
+  g.addColorStop(1, C.bg);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, view.width, view.height);
+  // soft background sparks
+  for (let i = 0; i < 9; i++) {
+    const px = ((i * 137.5) % 100) / 100;
+    const py = ((i * 61.8 + 23) % 100) / 100;
+    const tw = reduced ? 0.5 : 0.5 + 0.5 * Math.sin(clock * 0.8 + i);
+    ctx.globalAlpha = 0.08 + 0.08 * tw;
+    spark(ctx, px * view.width, py * view.height, 10 + (i % 3) * 6, i % 2 ? C.accent2 : C.accent3);
+  }
+  ctx.globalAlpha = 1;
 
-setState('ready');
-renderLobby();
-requestAnimationFrame(frame);
+  const o = fx.shakeOffset();
+  ctx.save();
+  ctx.translate(o.x, o.y);
+  if (state === 'ready') renderTitle(ctx);
+  else if (game === 'memory' && mem) renderMemory(ctx);
+  else if (sim) renderSimon(ctx);
+  if (state !== 'ready') {
+    // Menu button (back to the start screen)
+    const b = menuBtn();
+    ctx.fillStyle = 'rgb(255 255 255 / 12%)';
+    rr(ctx, b.x, b.y, b.w, b.h, 14);
+    ctx.fill();
+    text(ctx, b.w > 80 ? '☰ Menu' : '☰', b.x + b.w / 2, b.y + b.h / 2, { size: b.w > 80 ? 17 : 24, weight: 700 });
+  }
+  fx.draw(ctx);
+  ctx.restore();
+}
+
+engine.start();

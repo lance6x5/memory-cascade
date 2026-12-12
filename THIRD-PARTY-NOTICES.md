@@ -6,9 +6,9 @@ Both were taken from the `@fontsource` packages (version 5.3.1) on jsDelivr and 
 
 | File | Typeface | Designer | License | SHA-256 |
 | --- | --- | --- | --- | --- |
-| `fonts/italiana-latin-400-normal.woff2` | Italiana Regular | Santiago Orozco | SIL Open Font License 1.1 | `5079c87a4e86c58e8cd4f18ec2d3255918b7d565708ed934b15c4710301f838c` |
-| `fonts/proza-libre-latin-400-normal.woff2` | Proza Libre Regular | Jasper de Waard | SIL Open Font License 1.1 | `1efb90a209c7079a60aee56f19466e7efbffd70eeb971ce6bef57f62de5b361b` |
-| `fonts/proza-libre-latin-600-normal.woff2` | Proza Libre SemiBold | Jasper de Waard | SIL Open Font License 1.1 | `e7baaab47c9e4cae3ebb0f3902ca9f9a284c321c0cd2696096d1e7dac07ef7b4` |
+| `new/fonts/italiana-latin-400-normal.woff2` | Italiana Regular | Santiago Orozco | SIL Open Font License 1.1 | `5079c87a4e86c58e8cd4f18ec2d3255918b7d565708ed934b15c4710301f838c` |
+| `new/fonts/proza-libre-latin-400-normal.woff2` | Proza Libre Regular | Jasper de Waard | SIL Open Font License 1.1 | `1efb90a209c7079a60aee56f19466e7efbffd70eeb971ce6bef57f62de5b361b` |
+| `new/fonts/proza-libre-latin-600-normal.woff2` | Proza Libre SemiBold | Jasper de Waard | SIL Open Font License 1.1 | `e7baaab47c9e4cae3ebb0f3902ca9f9a284c321c0cd2696096d1e7dac07ef7b4` |
 
 Italiana: Copyright (c) 2011 by Santiago Orozco (hi@typemade.mx) with reserved name Italiana.
 Proza Libre: Copyright (c) 2015 by Jasper de Waard. All rights reserved.
