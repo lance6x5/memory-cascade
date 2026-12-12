@@ -139,7 +139,7 @@ Mindspark follows [Semantic Versioning](https://semver.org/):
 - **MINOR**: new features (new themes, games, options).
 - **PATCH**: bug fixes.
 
-The current version is shown in the footer and the pause menu ("Mindspark v1.2.0"). All changes are listed in [CHANGELOG.md](CHANGELOG.md).
+The current version is shown in the footer and the pause menu ("Mindspark v1.2.1"). All changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 

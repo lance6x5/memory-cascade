@@ -73,18 +73,18 @@ function runDesign({ page, design, saved, storage = fakeStorage(), broken = fals
 
 const APP = 'https://lance6x5.github.io/memory-cascade/';
 
-test('a first-time visitor gets Classic and stays there', () => {
+test('a first-time visitor on the app address goes to the New design', () => {
   const r = runDesign({ page: APP, design: 'classic' });
-  assert.equal(r.replaced, null);
-  assert.equal(r.hidden, false);
+  assert.equal(r.replaced, `${APP}new/`);
+  assert.equal(r.hidden, true);
   assert.equal(r.storage.getItem(KEY), null, 'nothing is saved until the player switches');
-  assert.deepEqual(r.buttons.map((b) => b.attrs['aria-pressed']), ['true', 'false']);
 });
 
-test('New without a saved choice goes back to Classic', () => {
+test('New without a saved choice stays on New', () => {
   const r = runDesign({ page: `${APP}new/`, design: 'new' });
-  assert.equal(r.replaced, APP);
-  assert.equal(r.hidden, true);
+  assert.equal(r.replaced, null);
+  assert.equal(r.hidden, false);
+  assert.deepEqual(r.buttons.map((b) => b.attrs['aria-pressed']), ['false', 'true']);
 });
 
 test('the saved choice opens the matching page (and never bounces)', () => {
@@ -92,8 +92,9 @@ test('the saved choice opens the matching page (and never bounces)', () => {
   assert.equal(runDesign({ page: `${APP}index.html`, design: 'classic', saved: 'new' }).replaced, `${APP}new/`);
   assert.equal(runDesign({ page: `${APP}new/`, design: 'new', saved: 'new' }).replaced, null);
   assert.equal(runDesign({ page: APP, design: 'classic', saved: 'classic' }).replaced, null);
-  assert.equal(runDesign({ page: APP, design: 'classic', saved: 'weird' }).replaced, null, 'unknown values mean Classic');
-  assert.equal(runDesign({ page: `${APP}new/`, design: 'new', saved: 'weird' }).replaced, APP);
+  assert.equal(runDesign({ page: APP, design: 'classic', saved: 'weird' }).replaced, `${APP}new/`, 'unknown values mean New');
+  assert.equal(runDesign({ page: `${APP}new/`, design: 'new', saved: 'weird' }).replaced, null);
+  assert.equal(runDesign({ page: `${APP}new/`, design: 'new', saved: 'classic' }).replaced, APP);
 });
 
 test('the buttons save the choice and switch at once', () => {
@@ -119,9 +120,9 @@ test('?design= saves the choice and is removed from the address', () => {
   assert.equal(s.history, `${APP}new/`);
 });
 
-test('blocked storage falls back to Classic without throwing', () => {
+test('blocked storage stays on the current page without throwing', () => {
   assert.equal(runDesign({ page: APP, design: 'classic', broken: true }).replaced, null);
-  assert.equal(runDesign({ page: `${APP}new/`, design: 'new', broken: true }).replaced, APP);
+  assert.equal(runDesign({ page: `${APP}new/`, design: 'new', broken: true }).replaced, null);
 });
 
 // ---------------------------------------------------------------- page wiring

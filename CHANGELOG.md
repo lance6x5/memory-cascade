@@ -6,6 +6,12 @@ All notable changes to Mindspark are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-12
+
+### Changed
+
+- The new design is now what first-time visitors see. If you picked Classic, it stays your choice, and the Design switch is still there to change it any time.
+
 ## [1.2.0] - 2026-12-11
 
 ### Added

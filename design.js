@@ -2,7 +2,7 @@
 // Classic (the original design) lives at the app root, New (the tarot table) in ./new/. Both pages
 // load this file as a plain blocking script in <head>, and mark themselves with
 // <html data-design="classic|new">. The choice is kept on this device under localStorage
-// "mindspark.design" ("classic" or "new"); no choice means Classic. Both designs share the same
+// "mindspark.design" ("classic" or "new"); no choice means New. Both designs share the same
 // saved games and scores (familyArcade:memory-cascade:*), so switching keeps everything.
 //
 // - On load, a page whose design is not the saved one moves to the other page with
@@ -16,13 +16,13 @@
   var here = root.getAttribute('data-design') === 'new' ? 'new' : 'classic';
 
   function normalize(v) {
-    return v === 'new' ? 'new' : 'classic';
+    return v === 'classic' ? 'classic' : 'new';
   }
   function load() {
     try {
       return normalize(localStorage.getItem(KEY));
     } catch (e) {
-      return 'classic';
+      return here; // storage blocked: stay on this page rather than bounce between designs
     }
   }
   function save(v) {

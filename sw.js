@@ -10,7 +10,7 @@
 // page is cached under its own address so neither design ever opens the other one offline.
 
 const GAME_ID = 'memory-cascade';
-const CACHE_VERSION = '1.2.0';
+const CACHE_VERSION = '1.2.1';
 const CACHE_PREFIX = `familyArcade-${GAME_ID}-`;
 const CACHE = `${CACHE_PREFIX}v${CACHE_VERSION}`;
 
